@@ -4166,11 +4166,240 @@ async function checkVimooExample() {
   }
 }
 
+async function checkPan2Example() {
+  const custom = await import("../src/lib/custom-workflow");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "pan2-i2v-int8.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "pan2-i2v-int8.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the PAN 2 example is an API export");
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "UNETLoader",
+    "CLIPLoader",
+    "VAELoader",
+    "CLIPTextEncode",
+    "LoadImage",
+    "Wan22ImageToVideoLatent",
+    "KSampler",
+    "VAEDecode",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `PAN 2 example includes ${name}`);
+  }
+  assert(classes.size === 10, `PAN 2 example class count ${classes.size}`);
+  assert(!classes.has("ModelSamplingSD3") && !classes.has("TextGenerateV2"), "the example leaves out the shift patch and the prompt rewriter");
+  assert(graph["2"]?.inputs?.type === "pan2", "CLIPLoader type is pan2");
+  assert(graph["1"]?.inputs?.unet_name === "pan2_int8_convrot.safetensors", "the diffusion file is the int8 checkpoint");
+  assert(graph["2"]?.inputs?.clip_name === "qwen3.5_9b_int8_convrot.safetensors", "the text encoder is the int8 Qwen3.5-9B file");
+  assert(graph["3"]?.inputs?.vae_name === "wan2.2_vae.safetensors", "the VAE is the Wan 2.2 file");
+  assert(graph["8"]?.inputs?.model?.[0] === "1", "KSampler uses the loader directly");
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `PAN 2 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(valid.map.seed !== null && valid.map.steps !== null && valid.map.cfg !== null, "seed, steps, and CFG are named");
+  assert(valid.map.negativePrompt !== null && valid.map.endImage === null && valid.map.lowMemory === null, "the negative is named, and there is no end image or low-memory cap");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "4n+1", "frames use 24 fps and 4n+1");
+  assert(valid.map.frames?.min === 5 && valid.map.frames.max === 481, "frame bounds follow the latent minimum and the model card");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 25, "one second becomes 25 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 97, "four seconds become 97 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 241, "ten seconds become 241 frames");
+  assert(custom.snapFrameCount(20, valid.map.frames!, valid.map.frames!.max) === 481, "twenty seconds become 481 frames");
+  assert(custom.snapFrameCount(30, valid.map.frames!, valid.map.frames!.max) === 481, "a longer shot stays at 481 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(!low.changes && /does nothing/.test(low.text), "low memory does nothing for this mapping");
+  const negativeBefore = graph["5"]?.inputs?.text;
+  assert(typeof negativeBefore === "string" && negativeBefore.includes("Ken Burns effect"), "the negative is the authors' fixed text");
+  assert((negativeBefore.match(/0 to 10/g) || []).length === 3, "the negative duration is 10 seconds in three places");
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "{\"video_style\":\"A lantern over the water.\"}",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["6"]?.inputs?.image === "harbor.png", "PAN 2 injection writes the start image");
+  assert(injected["4"]?.inputs?.text === "{\"video_style\":\"A lantern over the water.\"}", "PAN 2 injection writes the prompt");
+  assert(injected["5"]?.inputs?.text === negativeBefore, "the negative text stays in the export");
+  assert(injected["8"]?.inputs?.seed === 4242, "PAN 2 injection writes the seed");
+  assert(injected["7"]?.inputs?.length === 97, "four seconds write 97 frames");
+  assert(injected["7"]?.inputs?.width === 1248 && injected["7"]?.inputs?.height === 704, "1920x1080 fits in 1248x704");
+  assert(injected["7"]?.inputs?.batch_size === 1, "batch size stays 1");
+  assert(injected["8"]?.inputs?.steps === 50 && injected["8"]?.inputs?.cfg === 2.5, "steps and CFG stay at the export until an override");
+  assert(injected["8"]?.inputs?.sampler_name === "euler" && injected["8"]?.inputs?.scheduler === "simple", "the sampler stays euler/simple");
+  assert(injected["10"]?.inputs?.fps === 24, "CreateVideo fps stays 24");
+  assert(injected["1"]?.inputs?.unet_name === "pan2_int8_convrot.safetensors", "injection does not rewrite the checkpoint");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 640,
+    height: 480,
+    lowMemory: true,
+  });
+  assert(small["7"]?.inputs?.width === 640 && small["7"]?.inputs?.height === 480, "a still inside the box is not enlarged");
+  assert(small["7"]?.inputs?.length === 97, "low memory does not change the frame count");
+  const snapped = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1000,
+    height: 600,
+    lowMemory: false,
+  });
+  assert(snapped["7"]?.inputs?.width === 992 && snapped["7"]?.inputs?.height === 608, "sides snap to 32");
+  const overridden = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 20, cfg: 1.5 });
+  assert(overridden.applied.steps === 20 && overridden.applied.cfg === 1.5, "a step count and CFG are written");
+  assert(overridden.workflow["8"]?.inputs?.steps === 20 && overridden.workflow["8"]?.inputs?.cfg === 1.5, "KSampler receives the override");
+  assert(overridden.notes.length === 0, "a named override does not add a skipped-input note");
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-pan2.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, unknown>;
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "pan2_int8_convrot.safetensors",
+    "qwen3.5_9b_int8_convrot.safetensors",
+    "wan2.2_vae.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("pan2_int8"))?.folder === "models/diffusion_models", "the checkpoint is a diffusion file");
+  assert(slots.find((slot) => slot.filename.startsWith("qwen3.5_9b"))?.folder === "models/text_encoders", "the text encoder is a text-encoder file");
+  assert(slots.find((slot) => slot.filename === "wan2.2_vae.safetensors")?.folder === "models/vae", "the VAE is a VAE file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, { source: "custom" });
+  assert(
+    ready.ok,
+    `PAN 2 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+  const wrongType = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  wrongType.CLIPLoader.input.required.type = [["wan"], {}];
+  const badType = readiness.checkComfyReadiness(graph, wrongType, slots, { source: "custom" });
+  const typeText = badType.inputBlocks.map((issue) => issue.nextStep).join("\n");
+  assert(!badType.ok && badType.blocksQueue, "a CLIPLoader type list without pan2 blocks the queue");
+  assert(typeText.includes("pan2") && typeText.includes("type"), `the type failure names pan2\n${typeText}`);
+
+  const absent = structuredClone(objectInfo);
+  for (const key of ["UNETLoader", "CLIPLoader", "Wan22ImageToVideoLatent", "KSampler", "CreateVideo", "SaveVideo"]) {
+    delete absent[key];
+  }
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  const nodeText = missingNodes.missingNodes.map((issue) => issue.nextStep).join("\n");
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing PAN 2 core nodes block the queue");
+  for (const name of ["UNETLoader", "CLIPLoader", "Wan22ImageToVideoLatent", "KSampler", "CreateVideo", "SaveVideo"]) {
+    assert(nodeText.includes(name), `missing-node text names ${name}`);
+  }
+  assert(/does not install nodes/.test(nodeText) && /custom graph/.test(nodeText), "the missing-node line names a custom graph and does not offer to install it");
+  assert(!/VAEDecode/.test(nodeText) && !/LoadImage/.test(nodeText), "core nodes that the fixture still lists are not missing");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.CLIPLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  for (const filename of ["pan2_int8_convrot.safetensors", "qwen3.5_9b_int8_convrot.safetensors", "wan2.2_vae.safetensors"]) {
+    assert(fileText.includes(filename), `missing-file text names ${filename}`);
+  }
+  assert(fileText.includes("models/diffusion_models") && fileText.includes("models/text_encoders") && fileText.includes("models/vae"), "the file note names the three folders");
+  assert(/does not download weights/.test(fileText), "the file note does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:pan2-i2v-int8", missingFiles, {
+    title: "PAN 2 int8 image-to-video (example)",
+    file: "data/workflows/pan2-i2v-int8.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && /MISSING/.test(fileTable), "the check table fails the missing weights");
+  assert(fileTable.includes("pan2_int8_convrot.safetensors") && !fileTable.includes("TextGenerateV2"), "the weight table names the checkpoint");
+
+  const panData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-pan2-"));
+  const workflowDir = path.join(panData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "pan2-i2v-int8.api.json"), path.join(workflowDir, "pan2-i2v-int8.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "pan2-i2v-int8.map.json"), path.join(workflowDir, "pan2-i2v-int8.map.json"));
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("pan2 check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: panData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:pan2-i2v-int8"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when PAN 2 nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing PAN 2 nodes");
+    assert(nodeOut.includes("Wan22ImageToVideoLatent") && nodeOut.includes("CLIPLoader"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(/does not install nodes/.test(nodeOut), "comfy:check does not offer to install nodes");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:pan2-i2v-int8"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0, `comfy:check should fail when PAN 2 weights are missing\n${fileOut}`);
+    assert(/Result: fail/.test(fileOut) && fileOut.includes("pan2_int8_convrot.safetensors"), `comfy:check names the checkpoint\n${fileOut}`);
+    assert(fileOut.includes("qwen3.5_9b_int8_convrot.safetensors") && fileOut.includes("wan2.2_vae.safetensors"), "comfy:check names the text encoder and the VAE");
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download PAN 2 weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:pan2-i2v-int8"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the PAN 2 fixture\n${passOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(panData, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await checkPreflight();
   await checkComfyObjectInfo();
   await checkCustomGraphs();
   await checkVimooExample();
+  await checkPan2Example();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");

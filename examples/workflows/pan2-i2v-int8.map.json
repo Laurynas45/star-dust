@@ -1,0 +1,25 @@
+{
+  "name": "PAN 2 int8 image-to-video (example)",
+  "startImage": { "node": "6", "input": "image" },
+  "prompt": { "node": "4", "input": "text" },
+  "negativePrompt": { "node": "5", "input": "text" },
+  "seed": { "node": "8", "input": "seed" },
+  "steps": { "node": "8", "input": "steps" },
+  "cfg": { "node": "8", "input": "cfg" },
+  "frames": {
+    "node": "7",
+    "input": "length",
+    "fps": 24,
+    "rule": "4n+1",
+    "min": 5,
+    "max": 481
+  },
+  "size": {
+    "width": { "node": "7", "input": "width" },
+    "height": { "node": "7", "input": "height" },
+    "maxWidth": 1248,
+    "maxHeight": 704,
+    "snap": 32
+  },
+  "output": { "node": "11" }
+}
