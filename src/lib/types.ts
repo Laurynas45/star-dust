@@ -349,6 +349,22 @@ export interface ClipCheck {
 export const CLIP_CHECK_HONESTY =
   "This looks at the finished file for a clip that is all black, or nearly all black, for a flat-black run of at least half a second or 12 frames, and for a clip that does not move. A dark shot with a highlight, a short fade from black, or a slow shot can still pass. It does not promise picture quality, a character lock, or lip-sync, and it does not turn the shot list into a long film.";
 
+/** Size relative to the source clip. Null keeps the upscale model's own size. */
+export type UpscaleFactor = 1.5 | 2;
+
+/**
+ * A ComfyUI post-pass on a finished take.
+ * The source take stays on disk. This job is the new take.
+ */
+export interface ClipUpscale {
+  sourceJobId: string;
+  /** File name ComfyUI lists under models/upscale_models. */
+  model: string;
+  factor: UpscaleFactor | null;
+  /** VideoDeflicker. On unless the caller turned it off. */
+  deflicker: boolean;
+}
+
 export interface Job {
   id: string;
   projectId: string;
@@ -386,6 +402,11 @@ export interface Job {
   seed?: number;
   /** Content key of the inputs that produced this clip. Previews leave it unset. */
   inputKey?: string;
+  /**
+   * Set when this take is a ComfyUI upscale of an earlier take.
+   * Absent on a normal render. Not part of the content key.
+   */
+  upscale?: ClipUpscale;
 }
 
 /** How the user's own rate is applied. There is no built-in vendor price. */

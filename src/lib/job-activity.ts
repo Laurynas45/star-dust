@@ -59,7 +59,8 @@ export function activityFor(job: Job, now = Date.now()): JobActivity | undefined
   const entry = entries.get(job.id);
   const elapsed = formatElapsed(now - startedAtFor(job, entry));
   const live = entry?.live;
-  if (job.provider !== "comfyui" || !live || !comfySnapshotHasSignal(live.snapshot)) {
+  const comfyProgress = job.provider === "comfyui" || Boolean(job.upscale);
+  if (!comfyProgress || !live || !comfySnapshotHasSignal(live.snapshot)) {
     return { label: elapsed };
   }
   if (live.socketDown && !live.snapshot.seenExecution && live.snapshot.phase !== "queued") {

@@ -965,6 +965,45 @@ async function testSampler() {
   assert(posts === 2, `invalid sampler values must not call the API, posts=${posts}`);
 }
 
+async function testUpscaleClip() {
+  let body: Record<string, unknown> | null = null;
+  const mocked = mockFetch((call) => {
+    assert(call.method === "POST", call.method);
+    assert(call.path === "/api/projects/proj/shots/shot/upscale", call.path);
+    body = asRecord(call.json);
+    return jsonResponse({
+      job: {
+        id: "job-up",
+        projectId: "proj",
+        shotId: "shot",
+        status: "queued",
+        provider: "mock",
+        modelName: "ComfyUI clip upscale",
+      },
+      note: "This pass does not spend hosted credits. ComfyUI on your machine is not billed here.",
+    });
+  });
+  await withTools(mocked.fetch, async (call) => {
+    const result = await call("upscale_clip", {
+      projectId: "proj",
+      shotId: "shot",
+      model: "RealESRGAN_x4plus.pth",
+      factor: "x2",
+      deflicker: false,
+      jobId: "take-1",
+    });
+    assert(!result.isError, result.text);
+    const job = asRecord(result.json?.job);
+    assert(job?.id === "job-up", result.text);
+    assert(/does not spend hosted credits/.test(result.text), result.text);
+    assert(/original take stays/.test(result.text), result.text);
+  });
+  assert(body?.model === "RealESRGAN_x4plus.pth", JSON.stringify(body));
+  assert(body?.factor === "x2" && body?.deflicker === false && body?.jobId === "take-1", JSON.stringify(body));
+  assert(mocked.calls.length === 1, `calls ${mocked.calls.length}`);
+  assert(!mocked.calls.some((call) => call.path.includes("credits")), "upscale_clip does not call a payment route");
+}
+
 async function main() {
   await testBaseUrl();
   await testPaymentRoutesAreNotCalled();
@@ -983,6 +1022,7 @@ async function main() {
   await testGetJob();
   await testFetchClip();
   await testExportShotList();
+  await testUpscaleClip();
   console.log("mcp tests ok");
 }
 

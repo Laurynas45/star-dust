@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AddShotsFromStills } from "@/components/AddShotsFromStills";
+import { UpscaleClip } from "@/components/UpscaleClip";
 import { ClipFlagNote } from "@/components/ClipFlagNote";
 import { StatusBadge } from "@/components/StatusBadge";
 import { chainDepth, chainDepthLabel, chainDepthNote } from "@/lib/chain-depth";
@@ -2555,6 +2556,11 @@ export default function ProjectStudioPage() {
                                 {shot.approvedJobId === take.id ? " · approved" : ""}
                                 {locked ? " · locked" : ""}
                                 {take.seed != null ? ` · seed ${take.seed}` : ""}
+                                {take.upscale
+                                  ? ` · upscaled${take.upscale.factor ? ` x${take.upscale.factor}` : ""}${
+                                      take.upscale.deflicker ? "" : ", deflicker off"
+                                    }`
+                                  : ""}
                                 {take.clipCheck?.flagged
                                   ? take.clipCheck.includeAnyway
                                     ? " · flagged, included"
@@ -2660,6 +2666,16 @@ export default function ProjectStudioPage() {
                       <p className="basis-full text-[11px] leading-relaxed text-[var(--muted)]">
                         {RETAKE_NOTE} {HUNT_NOTE}
                       </p>
+                      {takes.length > 0 && (
+                        <div className="basis-full">
+                          <UpscaleClip
+                            projectId={projectId}
+                            shotId={shot.id}
+                            enabled={!busy && !takeBusy}
+                            onDone={load}
+                          />
+                        </div>
+                      )}
                       <button
                         type="button"
                         className="btn-ghost !px-3 !py-1.5"

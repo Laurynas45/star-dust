@@ -6,7 +6,7 @@ import { runMockGenerate } from "./mock";
 import { runFalGenerate } from "./fal";
 import { runReplicateGenerate } from "./replicate";
 import { clearJobActivity } from "../job-activity";
-import { comfyAuthHeaders, resolveComfyBase, runComfyuiGenerate } from "./comfyui";
+import { comfyAuthHeaders, resolveComfyBase, runComfyuiGenerate, runComfyUpscale } from "./comfyui";
 
 let chain: Promise<void> = Promise.resolve();
 const scheduled = new Set<string>();
@@ -29,6 +29,10 @@ export async function startJob(jobId: string): Promise<void> {
     }
     const current = getJob(jobId);
     if (!current || current.status !== "queued") return;
+    if (current.upscale) {
+      await runComfyUpscale(jobId);
+      return;
+    }
     const provider: ProviderId = current.provider || getSettings().provider;
     switch (provider) {
       case "mock":
@@ -90,7 +94,7 @@ export function requestCancel(jobId: string) {
   });
   clearJobActivity(jobId);
   killFfmpeg(jobId);
-  if (job.provider === "comfyui") {
+  if (job.provider === "comfyui" || job.upscale) {
     const base = resolveComfyBase(getSettings()).base;
     void fetch(`${base}/interrupt`, { method: "POST", headers: comfyAuthHeaders() }).catch(() => undefined);
   }

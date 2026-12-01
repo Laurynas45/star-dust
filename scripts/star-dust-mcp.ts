@@ -42,6 +42,7 @@ export const STAR_DUST_TOOLS = [
   "get_job",
   "fetch_clip",
   "export_shotlist",
+  "upscale_clip",
 ] as const;
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -1318,5 +1319,70 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
     async (args) => guard(() => exportShotList(client, args))
   );
 
+  server.registerTool(
+    "upscale_clip",
+    {
+      title: "Upscale clip",
+      description:
+        "Upscale a finished take with POST /api/projects/{projectId}/shots/{shotId}/upscale. ComfyUI loads the clip, upscales the frames with the named model, and can resize to x1.5 or x2. Deflicker is on unless you set it false. The original take stays. The upscaled file is a new take. The same clip checks run on it. This does not spend hosted credits and does not call Stripe or PayPal. It sharpens and enlarges. It does not fix a face, a character, or motion. model is the file name ComfyUI lists under models/upscale_models. Omit factor to keep the model's own size. jobId upscales that take. Omit jobId to upscale the take the stitch would use.",
+      inputSchema: {
+        projectId: z.string().describe("Project id."),
+        shotId: z.string().describe("Shot id."),
+        model: z.string().describe("Upscale model file name ComfyUI lists, such as a .safetensors or .pth in models/upscale_models."),
+        factor: z
+          .enum(["1.5", "2", "x1.5", "x2"])
+          .optional()
+          .describe("Resize relative to the source clip. Omit to keep the upscale model's own size."),
+        deflicker: z
+          .boolean()
+          .optional()
+          .describe("Video Deflicker. Defaults to true. Set false on ComfyUI older than v0.46.0."),
+        jobId: z.string().optional().describe("Completed take to upscale. Omit to use the take the stitch would use."),
+      },
+      annotations: { readOnlyHint: false, openWorldHint: true },
+    },
+    async (args) => guard(() => upscaleClip(client, args))
+  );
+
   return server;
+}
+
+async function upscaleClip(
+  client: StarDustClient,
+  args: {
+    projectId: string;
+    shotId: string;
+    model: string;
+    factor?: "1.5" | "2" | "x1.5" | "x2";
+    deflicker?: boolean;
+    jobId?: string;
+  }
+): Promise<CallToolResult> {
+  const projectId = args.projectId.trim();
+  const shotId = args.shotId.trim();
+  const model = args.model.trim();
+  if (!projectId) return failResult("projectId is required.");
+  if (!shotId) return failResult("shotId is required.");
+  if (!model) return failResult("model is required.");
+  const result = await client.postJson(
+    `/api/projects/${encodeURIComponent(projectId)}/shots/${encodeURIComponent(shotId)}/upscale`,
+    {
+      model,
+      ...(args.factor ? { factor: args.factor } : {}),
+      ...(typeof args.deflicker === "boolean" ? { deflicker: args.deflicker } : {}),
+      ...(args.jobId?.trim() ? { jobId: args.jobId.trim() } : {}),
+    }
+  );
+  if (!result.ok) return client.fail(result);
+  const body = asRecord(result.json) ?? {};
+  const job = compactJob(body.job, client.baseUrl);
+  return okResult(
+    `Upscale queued for shot ${shotId}. ${text(body.note) || "This pass does not spend hosted credits."} The original take stays.`,
+    {
+      projectId,
+      shotId,
+      job,
+      note: text(body.note) || null,
+    }
+  );
 }

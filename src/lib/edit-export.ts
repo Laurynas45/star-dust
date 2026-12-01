@@ -14,6 +14,7 @@ import { describeCustomGraph } from "./custom-workflow-files";
 import { effectiveLoras } from "./loras";
 import { effectiveSampler, manifestSampler } from "./sampler";
 import { COMFY_WORKFLOWS, comfyWorkflowFromModelName, generatedAudioFromModelName } from "./provider-info";
+import { upscaleManifest, type UpscaleManifest } from "./upscale-graph";
 import { isComfyWorkflowId, isCustomGraphId } from "./types";
 import { getProject, listJobs, listShots, resolveDataPath } from "./storage";
 import { planStitchSeams } from "./stitch";
@@ -73,6 +74,11 @@ export interface TakeManifest {
   sourceStillSha256: string;
   /** Set when the clip was flagged. Null when it was not. */
   clipFlag: string | null;
+  /**
+   * Set when this take is a ComfyUI upscale of an earlier take.
+   * Null on a take that was not upscaled. The source file is a different take.
+   */
+  upscale: UpscaleManifest | null;
   /**
    * What the stitch does with frame rate. These files are the original takes.
    * Off keeps the duplication sentence. On names ffmpeg minterpolate.
@@ -330,8 +336,23 @@ function manifestFor(
     chainSource: chainSourceFor(shot, job, shots, jobs),
     sourceStillSha256,
     clipFlag: job.clipCheck?.flagged ? clipFlagLabel(job.clipCheck) : null,
+    upscale: upscaleField(job, shot, jobs),
     smoothFrameRate,
   };
+}
+
+function upscaleField(job: Job, shot: Shot, jobs: Job[]): UpscaleManifest | null {
+  if (!job.upscale) return null;
+  const takes = orderedTakes(completedTakesFor(jobs, shot.id));
+  const index = takes.findIndex((take) => take.id === job.upscale?.sourceJobId);
+  const source =
+    index < 0
+      ? null
+      : {
+          version: index + 1,
+          filename: takeFilename(shot.position, index + 1),
+        };
+  return upscaleManifest(job.upscale, source);
 }
 
 function zipSlug(name: string): string {
