@@ -1,0 +1,149 @@
+{
+  "1": {
+    "class_type": "LoadVideo",
+    "inputs": {
+      "file": "star-dust-clip.mp4"
+    },
+    "_meta": {
+      "title": "Load Video"
+    }
+  },
+  "2": {
+    "class_type": "GetVideoComponents",
+    "inputs": {
+      "video": [
+        "1",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Get Video Components"
+    }
+  },
+  "3": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "upscale-model.pth"
+    },
+    "_meta": {
+      "title": "Load Upscale Model"
+    }
+  },
+  "4": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": [
+        "3",
+        0
+      ],
+      "image": [
+        "2",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Upscale Image (using Model)"
+    }
+  },
+  "5": {
+    "class_type": "GetImageSize",
+    "inputs": {
+      "image": [
+        "4",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Get Image Size"
+    }
+  },
+  "6": {
+    "class_type": "ImageScale",
+    "inputs": {
+      "image": [
+        "2",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "width": [
+        "5",
+        0
+      ],
+      "height": [
+        "5",
+        1
+      ],
+      "crop": "disabled"
+    },
+    "_meta": {
+      "title": "Scale Guide"
+    }
+  },
+  "7": {
+    "class_type": "OpticalFlowLoader",
+    "inputs": {
+      "model_name": "raft_large.pth"
+    },
+    "_meta": {
+      "title": "Load Optical Flow Model"
+    }
+  },
+  "8": {
+    "class_type": "VideoDeflicker",
+    "inputs": {
+      "optical_flow": [
+        "7",
+        0
+      ],
+      "images": [
+        "4",
+        0
+      ],
+      "guide": [
+        "6",
+        0
+      ],
+      "strength": 1,
+      "direction": "bidirectional",
+      "threshold": 0.1
+    },
+    "_meta": {
+      "title": "Video Deflicker"
+    }
+  },
+  "9": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "images": [
+        "8",
+        0
+      ],
+      "audio": [
+        "2",
+        1
+      ],
+      "fps": [
+        "2",
+        2
+      ]
+    },
+    "_meta": {
+      "title": "Create Video"
+    }
+  },
+  "10": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": [
+        "9",
+        0
+      ],
+      "filename_prefix": "star-dust-upscale",
+      "format": "auto",
+      "codec": "auto"
+    },
+    "_meta": {
+      "title": "Save Video"
+    }
+  }
+}

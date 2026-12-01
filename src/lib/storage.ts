@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { v4 as uuidv4 } from "uuid";
 import {
   AppSettings,
+  ClipUpscale,
   ComfyGraphId,
   isComfyGraphId,
   isProviderId,
@@ -433,6 +434,9 @@ function migrate(db: DB) {
   if (!hasColumn(db, "shots", "cfg")) {
     db.exec("ALTER TABLE shots ADD COLUMN cfg REAL");
   }
+  if (!hasColumn(db, "jobs", "upscale_json")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN upscale_json TEXT");
+  }
 }
 
 function seedSample(db: DB) {
@@ -718,7 +722,27 @@ function mapJob(row: Record<string, unknown>): Job {
     seed: row.seed == null || !Number.isFinite(Number(row.seed)) ? undefined : Math.floor(Number(row.seed)),
     inputKey: str(row.input_key),
     clipCheck: parseClipCheck(row.clip_check),
+    upscale: parseUpscale(row.upscale_json),
   };
+}
+
+function parseUpscale(raw: unknown): ClipUpscale | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  try {
+    const value = JSON.parse(raw) as Partial<ClipUpscale>;
+    if (!value || typeof value !== "object") return undefined;
+    if (typeof value.sourceJobId !== "string" || !value.sourceJobId.trim()) return undefined;
+    if (typeof value.model !== "string" || !value.model.trim()) return undefined;
+    if (value.factor != null && value.factor !== 1.5 && value.factor !== 2) return undefined;
+    return {
+      sourceJobId: value.sourceJobId,
+      model: value.model,
+      factor: value.factor == null ? null : value.factor,
+      deflicker: value.deflicker !== false,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function parseBlackRuns(raw: unknown): NonNullable<Job["clipCheck"]>["blackRuns"] {
@@ -1378,6 +1402,7 @@ export function createJob(input: {
   awaitPreviousFrame?: boolean;
   seed?: number;
   inputKey?: string;
+  upscale?: ClipUpscale;
   createdAt?: string;
 }): Job {
   const now = input.createdAt ?? new Date().toISOString();
@@ -1405,6 +1430,7 @@ export function createJob(input: {
         ? undefined
         : Math.floor(Math.abs(input.seed)) % 1_000_000_000,
     inputKey: input.inputKey,
+    upscale: input.upscale,
     createdAt: now,
     updatedAt: now,
   };
@@ -1414,8 +1440,8 @@ export function createJob(input: {
         id, project_id, shot_id, prompt, preset_id, provider, kind, status, image_path,
         end_image_path, character_sheet_path, character_note, provider_note,
         output_path, error, progress, model_name, duration_sec, remote_id,
-        await_previous_frame, seed, input_key, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+        await_previous_frame, seed, input_key, upscale_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       job.id,
@@ -1438,6 +1464,7 @@ export function createJob(input: {
       job.awaitPreviousFrame ? 1 : 0,
       job.seed ?? null,
       job.inputKey ?? null,
+      job.upscale ? JSON.stringify(job.upscale) : null,
       job.createdAt,
       job.updatedAt
     );
@@ -1461,7 +1488,7 @@ export function updateJob(id: string, patch: Partial<Job>): Job | undefined {
         end_image_path = ?, character_sheet_path = ?, character_note = ?,
         provider_note = ?, output_path = ?, error = ?, progress = ?,
         model_name = ?, duration_sec = ?, remote_id = ?, shot_id = ?,
-        await_previous_frame = ?, clip_check = ?, updated_at = ?
+        await_previous_frame = ?, clip_check = ?, upscale_json = ?, updated_at = ?
        WHERE id = ?`
     )
     .run(
@@ -1483,6 +1510,7 @@ export function updateJob(id: string, patch: Partial<Job>): Job | undefined {
       next.shotId ?? null,
       next.awaitPreviousFrame ? 1 : 0,
       next.clipCheck ? JSON.stringify(next.clipCheck) : null,
+      next.upscale ? JSON.stringify(next.upscale) : null,
       next.updatedAt,
       id
     );

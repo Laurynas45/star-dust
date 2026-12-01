@@ -4394,6 +4394,291 @@ async function checkPan2Example() {
   }
 }
 
+async function checkUpscale() {
+  const graph = await import("../src/lib/upscale-graph");
+  const storage = await import("../src/lib/storage");
+  const credits = await import("../src/lib/credits");
+  const edit = await import("../src/lib/edit-export");
+  const providers = await import("../src/lib/providers");
+  const { NextRequest } = await import("next/server");
+  const route = await import("../src/app/api/projects/[id]/shots/[shotId]/upscale/route");
+
+  const shipped = graph.shippedUpscaleGraph();
+  const onDisk = JSON.parse(fs.readFileSync(graph.UPSCALE_GRAPH_FILE, "utf8")) as graph.UpscaleGraph;
+  assert(JSON.stringify(onDisk) === JSON.stringify(shipped), "the shipped upscale graph matches the builder");
+  const byType = (nodes: graph.UpscaleGraph, classType: string) =>
+    Object.entries(nodes).filter(([, node]) => node.class_type === classType);
+  assert(byType(shipped, "LoadVideo").length === 1, "LoadVideo is in the graph");
+  assert(byType(shipped, "GetVideoComponents")[0]?.[1].inputs.video?.[0] === "1", "GetVideoComponents reads LoadVideo");
+  const upscaled = byType(shipped, "ImageUpscaleWithModel")[0]?.[1];
+  assert(upscaled?.inputs.upscale_model?.[0] === "3" && upscaled.inputs.image?.[0] === "2", "the model upscales the clip frames");
+  const deflicker = byType(shipped, "VideoDeflicker")[0];
+  assert(deflicker?.[1].inputs.optical_flow?.[0] === "7", "VideoDeflicker uses OpticalFlowLoader");
+  assert(deflicker?.[1].inputs.images?.[0] === "4", "deflicker follows the model-sized frames");
+  assert(deflicker?.[1].inputs.guide?.[0] === "6", "the guide is the scaled original");
+  assert(deflicker?.[1].inputs.strength === 1 && deflicker[1].inputs.direction === "bidirectional" && deflicker[1].inputs.threshold === 0.1, "deflicker uses the node defaults");
+  assert(byType(shipped, "OpticalFlowLoader")[0]?.[1].inputs.model_name === graph.RAFT_CHECKPOINT, "the loader asks for raft_large.pth");
+  const created = byType(shipped, "CreateVideo")[0]?.[1];
+  assert(created?.inputs.images?.[0] === "8" && created.inputs.audio?.[0] === "2" && created.inputs.fps?.[0] === "2", "CreateVideo keeps the source audio and fps");
+  const quiet = graph.buildUpscaleGraph({
+    videoName: "clip.mp4",
+    modelName: "RealESRGAN_x4plus.pth",
+    deflicker: false,
+  });
+  assert(!Object.values(quiet).some((node) => node.class_type === "VideoDeflicker" || node.class_type === "OpticalFlowLoader"), "deflicker off drops those nodes");
+  assert(byType(quiet, "CreateVideo")[0]?.[1].inputs.images?.[0] === "4", "deflicker off saves the upscaled frames");
+  const sized = graph.buildUpscaleGraph({
+    videoName: "clip.mp4",
+    modelName: "RealESRGAN_x4plus.pth",
+    deflicker: true,
+    width: 320,
+    height: 180,
+  });
+  const scales = byType(sized, "ImageScale");
+  assert(scales.length === 2 && scales.every(([, node]) => node.inputs.width === 320 && node.inputs.height === 180), "x2 sets both scales");
+  assert(byType(sized, "VideoDeflicker")[0]?.[1].inputs.images?.[0] === "5", "deflicker follows the resized frames");
+  assert(graph.upscaleTargetSize(160, 90, 2).width === 320 && graph.upscaleTargetSize(161, 91, 1.5).width === 242, "target sizes are even");
+  assert(!graph.parseUpscaleModelName("../weights/x.pth").ok, "a path is not a model name");
+  assert(!graph.parseUpscaleFactor(3).ok, "x3 is not a factor");
+  assert(graph.parseUpscaleDeflicker(undefined).deflicker === true, "deflicker defaults on");
+
+  const readyInfo = JSON.parse(fs.readFileSync("fixtures/comfyui/object-info-upscale.json", "utf8")) as Record<string, unknown>;
+  const preInfo = JSON.parse(fs.readFileSync("fixtures/comfyui/object-info-upscale-pre-046.json", "utf8")) as Record<string, unknown>;
+  const ready = graph.checkUpscaleReadiness(readyInfo, { modelName: "RealESRGAN_x4plus.pth", deflicker: true });
+  assert(ready.ok && !ready.blocksQueue, `ready fixture should pass: ${graph.formatUpscaleIssues(ready)}`);
+  assert(ready.inputNotes.some((note) => note.classType === "CreateVideo" && note.input === "chroma_subsampling" && note.fill === "auto"), "chroma is filled from the default");
+  const filled = graph.fillUpscaleGraph(
+    graph.buildUpscaleGraph({ videoName: "clip.mp4", modelName: "RealESRGAN_x4plus.pth", deflicker: true }),
+    readyInfo,
+    graph.upscaleModelSlots({ modelName: "RealESRGAN_x4plus.pth", deflicker: true })
+  );
+  assert(filled.blocked.length === 0 && filled.workflow["9"]?.inputs?.chroma_subsampling === "auto", "the queued graph receives the filled default");
+  const pre = graph.checkUpscaleReadiness(preInfo, { modelName: "RealESRGAN_x4plus.pth", deflicker: true });
+  assert(!pre.ok && pre.missingNodes.some((issue) => issue.classType === "VideoDeflicker" && /v0\.46\.0/.test(issue.nextStep) && /deflicker off/.test(issue.nextStep)), pre.missingNodes.map((issue) => issue.nextStep).join(" "));
+  const preOff = graph.checkUpscaleReadiness(preInfo, { modelName: "RealESRGAN_x4plus.pth", deflicker: false });
+  assert(preOff.ok, `deflicker off should pass on a pre-0.46 server: ${graph.formatUpscaleIssues(preOff)}`);
+  const missingModel = graph.checkUpscaleReadiness(readyInfo, { modelName: "missing-upscale.pth", deflicker: true });
+  assert(!missingModel.ok && missingModel.missingModels.some((issue) => issue.filename === "missing-upscale.pth"), "a missing upscale model is named");
+  const noRaft = structuredClone(readyInfo) as {
+    OpticalFlowLoader: { input: { required: { model_name: unknown } } };
+  };
+  noRaft.OpticalFlowLoader.input.required.model_name = [[], {}];
+  const raft = graph.checkUpscaleReadiness(noRaft, { modelName: "RealESRGAN_x4plus.pth", deflicker: true });
+  assert(!raft.ok && raft.missingModels.some((issue) => /raft_large\.pth/.test(issue.nextStep)), "a missing RAFT file is named");
+  const badGraph = graph.buildUpscaleGraph({ videoName: "clip.mp4", modelName: "RealESRGAN_x4plus.pth", deflicker: true });
+  const badNode = Object.values(badGraph).find((node) => node.class_type === "VideoDeflicker");
+  assert(badNode, "bad graph has VideoDeflicker");
+  if (badNode) badNode.inputs.direction = "sideways";
+  const bad = graph.checkUpscaleReadiness(readyInfo, {
+    modelName: "RealESRGAN_x4plus.pth",
+    deflicker: true,
+    graph: badGraph,
+  });
+  assert(!bad.ok && bad.inputBlocks.some((issue) => issue.input === "direction" && /sideways/.test(issue.nextStep)), "a combo value outside the list blocks");
+  const unnamed = graph.checkUpscaleReadiness(readyInfo, { modelName: null, deflicker: true });
+  assert(!unnamed.ok && /file name/.test(graph.formatUpscaleIssues(unnamed)), "an unnamed upscale model blocks");
+
+  const project = storage.createProject("Upscale check");
+  const stillDir = path.join(dataDir, "uploads", project.id);
+  fs.mkdirSync(stillDir, { recursive: true });
+  fs.writeFileSync(path.join(stillDir, "still.png"), solidPng(stillDir, "still.png", "blue"));
+  const shot = storage.createShot({
+    projectId: project.id,
+    prompt: "A blue card",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: `uploads/${project.id}/still.png`,
+  });
+  const sourceFile = storage.absoluteOutputPath(project.id, "source.mp4");
+  fs.copyFileSync(tinyMp4(), sourceFile.abs);
+  const source = storage.createJob({
+    projectId: project.id,
+    shotId: shot.id,
+    prompt: shot.prompt,
+    presetId: shot.presetId,
+    provider: "mock",
+    imagePath: shot.startImagePath!,
+    durationSec: 2,
+    seed: 7,
+    status: "queued",
+  });
+  storage.updateJob(source.id, { status: "completed", progress: 100, outputPath: sourceFile.rel });
+  const balance = credits.getCreditBalance();
+
+  const preServer = await listen((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(preInfo));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/prompt") {
+      res.writeHead(500);
+      res.end("should not queue");
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  storage.saveSettings({ provider: "mock", comfyuiBaseUrl: preServer.url });
+  const refused = await route.POST(
+    new NextRequest(`http://127.0.0.1/api/projects/${project.id}/shots/${shot.id}/upscale`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "RealESRGAN_x4plus.pth", factor: "x2" }),
+    }),
+    { params: { id: project.id, shotId: shot.id } }
+  );
+  const refusedBody = (await refused.json()) as { error?: string };
+  assert(refused.status === 400 && /v0\.46\.0/.test(refusedBody.error || "") && /deflicker off/.test(refusedBody.error || ""), refusedBody.error || String(refused.status));
+  assert(storage.listJobs(project.id).length === 1, "a refused upscale does not create a take");
+  await preServer.close();
+
+  let posted = "";
+  const mp4 = fs.readFileSync(sourceFile.abs);
+  const standin = await listen((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && (url.pathname === "/system_stats" || url.pathname === "/object_info")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(url.pathname === "/object_info" ? JSON.stringify(readyInfo) : JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/upload/image") {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ name: "clip.mp4", subfolder: "", type: "input" }));
+      });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/prompt") {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        posted = body;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: "upscale-1" }));
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/history/upscale-1") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          "upscale-1": {
+            status: { status_str: "success", completed: true },
+            outputs: { "10": { images: [{ filename: "star-dust-upscale_00001_.mp4", subfolder: "", type: "output" }] } },
+          },
+        })
+      );
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/view") {
+      res.writeHead(200, { "Content-Type": "video/mp4" });
+      res.end(mp4);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  storage.saveSettings({ comfyuiBaseUrl: standin.url });
+  const accepted = await route.POST(
+    new NextRequest(`http://127.0.0.1/api/projects/${project.id}/shots/${shot.id}/upscale`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "RealESRGAN_x4plus.pth", factor: 2, deflicker: true }),
+    }),
+    { params: { id: project.id, shotId: shot.id } }
+  );
+  const acceptedBody = (await accepted.json()) as { job?: { id?: string }; note?: string; error?: string };
+  assert(accepted.status === 200 && acceptedBody.job?.id, acceptedBody.error || String(accepted.status));
+  assert(/does not spend hosted credits/.test(acceptedBody.note || ""), acceptedBody.note || "");
+  await providers.waitForQueue();
+  const upscaledJob = storage.getJob(acceptedBody.job?.id || "");
+  const original = storage.getJob(source.id);
+  assert(original?.status === "completed" && original.outputPath === sourceFile.rel, "the original take is kept");
+  assert(upscaledJob?.status === "completed" && upscaledJob.outputPath && upscaledJob.outputPath !== original.outputPath, `upscale status ${upscaledJob?.status} ${upscaledJob?.error || ""}`);
+  assert(upscaledJob.upscale?.sourceJobId === source.id && upscaledJob.upscale.model === "RealESRGAN_x4plus.pth" && upscaledJob.upscale.factor === 2 && upscaledJob.upscale.deflicker === true, "upscale settings are stored");
+  assert(upscaledJob.provider === "mock" && upscaledJob.clipCheck && upscaledJob.clipCheck.frames > 0, "the upscaled take is inspected");
+  assert(storage.getShot(shot.id)?.selectedJobId === upscaledJob.id, "the new take is the one in the stitch");
+  assert(credits.getCreditBalance() === balance, "upscale does not spend hosted credits");
+  const prompt = JSON.parse(posted) as { prompt: graph.UpscaleGraph };
+  assert(prompt.prompt["1"]?.inputs?.file === "clip.mp4", "the clip was uploaded");
+  assert(prompt.prompt["3"]?.inputs?.model_name === "RealESRGAN_x4plus.pth", "the chosen model is sent");
+  assert(prompt.prompt["5"]?.inputs?.width === 320 && prompt.prompt["6"]?.inputs?.width === 320, "x2 is 320 wide from 160");
+  assert(prompt.prompt["8"]?.class_type === "VideoDeflicker" && prompt.prompt["8"].inputs.guide?.[0] === "6", "the guide is wired");
+  assert(prompt.prompt["9"]?.inputs?.audio?.[0] === "2" && prompt.prompt["9"].inputs.fps?.[0] === "2", "fps and audio stay linked");
+  assert(prompt.prompt["9"]?.inputs?.chroma_subsampling === "auto", "the omitted required input was filled");
+  const exported = await edit.buildEditExport(project.id);
+  const manifest = exported.manifests.find((item) => item.filename.endsWith(".mp4"));
+  assert(manifest?.upscale?.model === "RealESRGAN_x4plus.pth" && manifest.upscale.factor === 2 && manifest.upscale.deflicker === true, "the edit manifest records the upscale");
+  assert(manifest.upscale.sourceVersion === 1 && manifest.upscale.sourceFilename?.endsWith("_v01.mp4"), manifest.upscale.sourceFilename || "");
+  assert(manifest.upscale.strength === 1 && manifest.upscale.direction === "bidirectional" && manifest.upscale.threshold === 0.1, "the manifest records the deflicker settings");
+  await standin.close();
+
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const infoServer = await listen((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(readyInfo));
+  });
+  const cli = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(tsxBin, ["scripts/comfy-check.ts", "--url", infoServer.url, "--workflow", "upscale", "--upscale-model", "RealESRGAN_x4plus.pth"], {
+      cwd: process.cwd(),
+      env: { ...process.env, COMFYUI_BASE_URL: "", COMFYUI_AUTH_HEADER: "" },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+  assert(cli.status === 0 && /Result: pass/.test(cli.stdout), `comfy:check upscale\n${cli.stdout}\n${cli.stderr}`);
+  await infoServer.close();
+  const oldServer = await listen((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(preInfo));
+  });
+  const oldCli = await new Promise<{ status: number | null; stdout: string }>((resolve, reject) => {
+    const child = spawn(tsxBin, ["scripts/comfy-check.ts", "--url", oldServer.url, "--workflow", "upscale", "--upscale-model", "RealESRGAN_x4plus.pth"], {
+      cwd: process.cwd(),
+      env: { ...process.env, COMFYUI_BASE_URL: "", COMFYUI_AUTH_HEADER: "" },
+    });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout }));
+  });
+  assert(oldCli.status !== 0 && /VideoDeflicker/.test(oldCli.stdout) && /v0\.46\.0/.test(oldCli.stdout), oldCli.stdout);
+  const offCli = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(tsxBin, ["scripts/comfy-check.ts", "--url", oldServer.url, "--workflow", "upscale", "--upscale-model", "RealESRGAN_x4plus.pth", "--deflicker-off"], {
+      cwd: process.cwd(),
+      env: { ...process.env, COMFYUI_BASE_URL: "", COMFYUI_AUTH_HEADER: "" },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+  assert(offCli.status === 0 && /Result: pass/.test(offCli.stdout), `deflicker off cli\n${offCli.stdout}\n${offCli.stderr}`);
+  await oldServer.close();
+  storage.saveSettings({ provider: "mock", comfyuiBaseUrl: "http://127.0.0.1:8188" });
+}
+
 async function main() {
   await checkPreflight();
   await checkComfyObjectInfo();
@@ -10377,6 +10662,7 @@ async function main() {
   await checkSampler();
   await checkComfyProgress();
   await checkShotBatch();
+  await checkUpscale();
 
   console.log("provider checks ok");
   console.log(dataDir);

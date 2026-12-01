@@ -1,0 +1,104 @@
+{
+  "LoadVideo": {
+    "input": {
+      "required": {
+        "file": ["COMBO", { "options": [], "video_upload": true }]
+      }
+    },
+    "name": "LoadVideo",
+    "output_node": false
+  },
+  "GetVideoComponents": {
+    "input": { "required": { "video": ["VIDEO", {}] } },
+    "name": "GetVideoComponents",
+    "output_node": false
+  },
+  "UpscaleModelLoader": {
+    "input": {
+      "required": {
+        "model_name": [["RealESRGAN_x4plus.pth", "4x-UltraSharp.pth"], {}]
+      }
+    },
+    "name": "UpscaleModelLoader",
+    "output_node": false
+  },
+  "ImageUpscaleWithModel": {
+    "input": {
+      "required": {
+        "upscale_model": ["UPSCALE_MODEL", {}],
+        "image": ["IMAGE", {}]
+      }
+    },
+    "name": "ImageUpscaleWithModel",
+    "output_node": false
+  },
+  "GetImageSize": {
+    "input": { "required": { "image": ["IMAGE", {}] } },
+    "name": "GetImageSize",
+    "output_node": false
+  },
+  "ImageScale": {
+    "input": {
+      "required": {
+        "image": ["IMAGE", {}],
+        "upscale_method": [["nearest-exact", "bilinear", "area", "bicubic", "lanczos"], {}],
+        "width": ["INT", { "default": 512, "min": 0, "max": 16384, "step": 1 }],
+        "height": ["INT", { "default": 512, "min": 0, "max": 16384, "step": 1 }],
+        "crop": [["disabled", "center"], {}]
+      }
+    },
+    "name": "ImageScale",
+    "output_node": false
+  },
+  "OpticalFlowLoader": {
+    "input": {
+      "required": {
+        "model_name": [["raft_large.pth"], {}]
+      }
+    },
+    "name": "OpticalFlowLoader",
+    "output_node": false
+  },
+  "VideoDeflicker": {
+    "input": {
+      "required": {
+        "optical_flow": ["OPTICAL_FLOW", {}],
+        "images": ["IMAGE", {}],
+        "strength": ["FLOAT", { "default": 1.0, "min": 0.0, "max": 100.0, "step": 0.1 }],
+        "direction": ["COMBO", { "options": ["bidirectional", "forward"], "default": "bidirectional" }],
+        "threshold": ["FLOAT", { "default": 0.1, "min": 0.0, "max": 1.0, "step": 0.01 }]
+      },
+      "optional": {
+        "guide": ["IMAGE", {}]
+      }
+    },
+    "name": "VideoDeflicker",
+    "output_node": false
+  },
+  "CreateVideo": {
+    "input": {
+      "required": {
+        "images": ["IMAGE", {}],
+        "fps": ["FLOAT", { "default": 30.0, "min": 1.0, "max": 120.0, "step": 1.0 }],
+        "chroma_subsampling": ["COMBO", { "options": ["auto", "444", "422", "420"], "default": "auto" }]
+      },
+      "optional": {
+        "audio": ["AUDIO", {}]
+      }
+    },
+    "name": "CreateVideo",
+    "output_node": false
+  },
+  "SaveVideo": {
+    "input": {
+      "required": {
+        "video": ["VIDEO", {}],
+        "filename_prefix": ["STRING", { "default": "video/ComfyUI" }],
+        "format": [["auto", "mp4", "mkv", "webm", "mov"], {}],
+        "codec": [["auto", "h264", "av1", "prores"], {}]
+      }
+    },
+    "name": "SaveVideo",
+    "output_node": true
+  }
+}

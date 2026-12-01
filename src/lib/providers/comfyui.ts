@@ -3,7 +3,7 @@ import path from "path";
 import { finishRenderedClip } from "../clip-check";
 import { startComfyProgressWatch, type ComfyProgressWatch } from "../comfy-watch";
 import { nodesFromWorkflow } from "../comfy-progress";
-import { runFfmpeg } from "../ffmpeg";
+import { probeVideoStream, runFfmpeg } from "../ffmpeg";
 import { clearJobActivity, noteRunStarted } from "../job-activity";
 import { LTX_FPS, ltxFrameCount, ltxFrameSize } from "../ltx";
 import { LTX25_FPS, ltx25FrameCount, ltx25FrameSize, ltx25StageSize } from "../ltx25";
@@ -40,6 +40,7 @@ import {
   getSettings,
   getShot,
   resolveDataPath,
+  selectTake,
   updateJob,
 } from "../storage";
 import {
@@ -56,6 +57,15 @@ import { injectModelLoras } from "../lora-graph";
 import { effectiveLoras, shouldInjectLoras } from "../loras";
 import { applyCustomSampler, applyShippedSampler, effectiveSampler } from "../sampler";
 import { assessWorkflows, prepareGraphChecks, serverCheck } from "../comfy-readiness-run";
+import {
+  buildUpscaleGraph,
+  checkUpscaleReadiness,
+  fillUpscaleGraph,
+  formatUpscaleIssues,
+  upscaleModelSlots,
+  upscaleTargetSize,
+  type UpscaleGraph,
+} from "../upscale-graph";
 import {
   customEndMissingMessage,
   formatCustomGraphFailure,
@@ -1097,6 +1107,261 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
 
   if (getJob(jobId)?.status === "cancelled") return;
   finishRenderedClip(jobId, rel.split(path.sep).join("/"));
+  } finally {
+    progressWatch?.stop();
+    const status = getJob(jobId)?.status;
+    if (status !== "queued" && status !== "running") clearJobActivity(jobId);
+  }
+}
+
+/**
+ * Uploads a finished clip, queues the upscale graph, and stores a new take.
+ * The source file is not replaced. Clip checks run on the downloaded file.
+ * A stand-in with no /object_info (HTTP 404) still queues, the same as a render.
+ */
+export async function runComfyUpscale(jobId: string): Promise<void> {
+  const initial = getJob(jobId);
+  if (!initial || (initial.status !== "queued" && initial.status !== "running")) return;
+  const settings = initial.upscale;
+  if (!settings) {
+    fail(jobId, "This job has no upscale settings.");
+  }
+  const source = getJob(settings.sourceJobId);
+  if (!source?.outputPath) {
+    fail(jobId, "The take to upscale has no clip file.");
+  }
+  const clipAbs = resolveDataPath(source.outputPath);
+  if (!fs.existsSync(clipAbs)) {
+    fail(jobId, `Clip not found: ${source.outputPath}`);
+  }
+
+  const { base, source: hostSource } = resolveComfyBase(getSettings());
+  const healthUrl = `${base}/system_stats`;
+  let health: Response;
+  try {
+    health = await comfyFetch(healthUrl, { signal: AbortSignal.timeout(8000) });
+  } catch (err) {
+    fail(jobId, netFailure(healthUrl, err));
+  }
+  if (!health.ok) {
+    const body = await readErrorBody(health);
+    fail(jobId, httpFailure(healthUrl, health.status, body));
+  }
+
+  if (getJob(jobId)?.status === "cancelled") return;
+  const job = updateJob(jobId, { status: "running", progress: 10 });
+  if (!job) throw new Error("Job not found");
+  noteRunStarted(jobId);
+
+  let width: number | null = null;
+  let height: number | null = null;
+  if (settings.factor != null) {
+    try {
+      const probed = probeVideoStream(clipAbs);
+      const target = upscaleTargetSize(probed.width, probed.height, settings.factor);
+      width = target.width;
+      height = target.height;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      fail(jobId, `Could not read the clip size, so it cannot be resized to x${settings.factor}. ${message}`);
+    }
+  }
+
+  const readiness = await checkComfyServer([], { base, source: hostSource });
+  const objectInfo = readiness.reachable ? readiness.objectInfo : undefined;
+  const standIn = readiness.httpStatus === 404 && !readiness.reachable;
+  if (!standIn && objectInfo !== undefined) {
+    const checked = checkUpscaleReadiness(objectInfo, {
+      modelName: settings.model,
+      deflicker: settings.deflicker,
+      width,
+      height,
+    });
+    if (checked.blocksQueue) {
+      fail(
+        jobId,
+        [formatUpscaleIssues(checked), "The job was not left running. ComfyUI was not asked to run this graph."].join("\n")
+      );
+    }
+  } else if (!standIn && readiness.blocksQueue) {
+    fail(
+      jobId,
+      formatQueueRefusal(readiness, {
+        revealUrl: true,
+        closing: "The job was not left running. ComfyUI was not asked to run this graph.",
+      })
+    );
+  }
+
+  let progressWatch: ComfyProgressWatch | null = null;
+  try {
+    const videoName = await uploadComfyImage(base, jobId, clipAbs, "clip");
+    let workflow = buildUpscaleGraph({
+      videoName,
+      modelName: settings.model,
+      deflicker: settings.deflicker,
+      width,
+      height,
+    });
+    const slots = upscaleModelSlots({ modelName: settings.model, deflicker: settings.deflicker });
+    if (objectInfo !== undefined) {
+      const filled = fillUpscaleGraph(workflow, objectInfo, slots);
+      if (filled.blocked.length > 0) {
+        fail(
+          jobId,
+          [
+            ...filled.blocked.map((issue) => issue.nextStep),
+            "The job was not left running. ComfyUI was not asked to run this graph.",
+          ].join("\n")
+        );
+      }
+      workflow = filled.workflow as UpscaleGraph;
+    }
+
+    const watch = startComfyProgressWatch({
+      jobId,
+      base,
+      clientId: jobId,
+      nodes: nodesFromWorkflow(workflow),
+      headers: comfyAuthHeaders(),
+      fetchQueue: () => fetchComfyQueue(base),
+    });
+    progressWatch = watch;
+    await watch.ready;
+
+    const promptUrl = `${base}/prompt`;
+    let promptRes: Response;
+    try {
+      promptRes = await comfyFetch(promptUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: workflow, client_id: jobId }),
+      });
+    } catch (err) {
+      fail(jobId, netFailure(promptUrl, err));
+    }
+    if (!promptRes.ok) {
+      const body = await readErrorBody(promptRes);
+      fail(jobId, httpFailure(promptUrl, promptRes.status, body));
+    }
+    const queued = (await promptRes.json()) as {
+      prompt_id?: string;
+      node_errors?: Record<string, unknown>;
+      error?: unknown;
+    };
+    if (queued.node_errors && Object.keys(queued.node_errors).length > 0) {
+      const raw = JSON.stringify(queued.node_errors).slice(0, 800);
+      fail(
+        jobId,
+        explainComfyProblem(raw, promptUrl) ||
+          `ComfyUI at ${publicComfyUrl(promptUrl)} returned HTTP 200 with node errors: ${raw}`
+      );
+    }
+    if (queued.error) {
+      const raw = JSON.stringify(queued.error).slice(0, 800);
+      fail(jobId, explainComfyProblem(raw, promptUrl) || httpFailure(promptUrl, 200, raw));
+    }
+    if (!queued.prompt_id) {
+      fail(jobId, `ComfyUI at ${publicComfyUrl(promptUrl)} returned HTTP 200 without a prompt_id.`);
+    }
+    updateJob(jobId, { remoteId: queued.prompt_id, progress: 25 });
+    watch.setPromptId(queued.prompt_id);
+
+    const historyUrl = `${base}/history/${queued.prompt_id}`;
+    type HistoryEntry = {
+      outputs?: unknown;
+      status?: { status_str?: string; completed?: boolean; messages?: unknown };
+    };
+    let entry: HistoryEntry | null = null;
+    for (let i = 0; i < MAX_POLLS; i++) {
+      if (getJob(jobId)?.status === "cancelled") return;
+      await watch.pollQueue();
+      let hist: Response;
+      try {
+        hist = await comfyFetch(historyUrl, { signal: AbortSignal.timeout(8000) });
+      } catch (err) {
+        fail(jobId, netFailure(historyUrl, err));
+      }
+      if (!hist.ok) {
+        const body = await readErrorBody(hist);
+        fail(jobId, httpFailure(historyUrl, hist.status, body));
+      }
+      const data = (await hist.json()) as Record<string, HistoryEntry>;
+      entry = data[queued.prompt_id] ?? null;
+      if (entry) {
+        const errored = historyError(entry, historyUrl);
+        if (errored) fail(jobId, errored);
+        if (entry.outputs && (entry.status?.completed || entry.status?.status_str === "success")) break;
+        if (entry.outputs && !entry.status) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+    if (!entry?.outputs) {
+      fail(
+        jobId,
+        `ComfyUI at ${publicComfyUrl(historyUrl)} did not finish (last status: ${entry?.status?.status_str || "pending"}).`
+      );
+    }
+
+    const files: ComfyFile[] = [];
+    collectFiles(entry.outputs, files);
+    const file =
+      files.find((item) => item.filename && /\.(mp4|webm|webp|gif|mkv)$/i.test(item.filename)) ||
+      files.find((item) => item.filename);
+    if (!file?.filename) {
+      fail(jobId, `ComfyUI at ${publicComfyUrl(historyUrl)} finished without an output file.`);
+    }
+
+    const view = new URL(`${base}/view`);
+    view.searchParams.set("filename", file.filename);
+    view.searchParams.set("subfolder", file.subfolder || "");
+    view.searchParams.set("type", file.type || "output");
+    let videoRes: Response;
+    try {
+      videoRes = await comfyFetch(view);
+    } catch (err) {
+      fail(jobId, netFailure(view.toString(), err));
+    }
+    if (!videoRes.ok) {
+      const body = await readErrorBody(videoRes);
+      fail(jobId, httpFailure(view.toString(), videoRes.status, body));
+    }
+    const buf = Buffer.from(await videoRes.arrayBuffer());
+    const { abs, rel } = absoluteOutputPath(job.projectId, `${jobId}.mp4`);
+    const ext = path.extname(file.filename).toLowerCase();
+    if (ext === ".mp4") {
+      fs.writeFileSync(abs, buf);
+    } else {
+      const temp = `${abs}.src${ext || ".bin"}`;
+      fs.writeFileSync(temp, buf);
+      try {
+        await runFfmpeg([
+          "-y",
+          "-i",
+          temp,
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "-movflags",
+          "+faststart",
+          abs,
+        ]);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        fail(jobId, `Downloaded ${publicComfyUrl(view.toString())} but ffmpeg could not make an mp4: ${message}`);
+      } finally {
+        fs.rmSync(temp, { force: true });
+      }
+    }
+
+    if (getJob(jobId)?.status === "cancelled") return;
+    finishRenderedClip(jobId, rel.split(path.sep).join("/"));
+    const finished = getJob(jobId);
+    const shot = finished?.shotId ? getShot(finished.shotId) : undefined;
+    if (finished?.status === "completed" && shot && !shot.approvedJobId) {
+      selectTake(shot.id, finished.id);
+    }
   } finally {
     progressWatch?.stop();
     const status = getJob(jobId)?.status;

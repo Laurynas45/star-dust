@@ -24,6 +24,7 @@ import { contactVersion, writeContactSheet } from "./contact-sheet";
 import { effectiveLoras } from "./loras";
 import { effectiveSampler, manifestSampler } from "./sampler";
 import { generatedAudioFromModelName } from "./provider-info";
+import { upscaleManifest } from "./upscale-graph";
 import { finishedTake } from "./continuity";
 import {
   probeClipShape,
@@ -497,6 +498,23 @@ function omissionFor(
   };
 }
 
+/** Version and file name of the take an upscale started from. Same names as Export for edit. */
+function sourceTakeRef(
+  position: number,
+  sourceJobId: string,
+  pool: readonly { id: string; createdAt: string }[]
+): { version: number; filename: string } | null {
+  const ordered = [...pool].sort(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+  );
+  const index = ordered.findIndex((take) => take.id === sourceJobId);
+  if (index < 0) return null;
+  const version = index + 1;
+  const code = `SH${String(Math.max(1, Math.round(position)) * 10).padStart(3, "0")}`;
+  const filename = `${code}_v${String(version).padStart(2, "0")}.mp4`;
+  return { version, filename };
+}
+
 function collectTakes(projectId: string): {
   included: Included[];
   skipped: StitchResult["skipped"];
@@ -790,6 +808,9 @@ async function concatClips(
       generatedAudio: generatedAudioFromModelName(job?.modelName),
       hasAudio: shapes[index]?.hasAudio ?? false,
       ...(job?.clipCheck?.flagged ? { flag: clipFlagLabel(job.clipCheck) } : {}),
+      ...(job?.upscale
+        ? { upscale: upscaleManifest(job.upscale, sourceTakeRef(part.shot.position, job.upscale.sourceJobId, pool)) }
+        : {}),
     };
   });
   fs.writeFileSync(
