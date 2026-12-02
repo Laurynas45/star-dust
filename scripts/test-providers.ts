@@ -2578,12 +2578,16 @@ async function checkCustomGraphs() {
   >;
   try {
     assert(types.isComfyGraphId("custom:wan22-ti2v-5b"), "custom id is a graph id");
+    assert(types.isComfyGraphId("custom:hunyuan-video-1.5-720p-i2v"), "custom id allows a dot in a version");
     assert(!types.isComfyWorkflowId("custom:wan22-ti2v-5b"), "custom id is not a shipped id");
     assert(types.isComfyWorkflowId("wan"), "shipped wan id stays shipped");
     assert(!types.isComfyGraphId("custom:../x"), "custom id rejects a path");
     assert(!types.isComfyGraphId("custom:"), "custom id rejects an empty slug");
     assert(!types.isComfyGraphId("custom:Wan"), "custom id rejects uppercase");
     assert(!types.isComfyGraphId("custom:foo-"), "custom id rejects a trailing hyphen");
+    assert(!types.isComfyGraphId("custom:foo."), "custom id rejects a trailing dot");
+    assert(!types.isComfyGraphId("custom:foo..bar"), "custom id rejects a double dot");
+    assert(!types.isComfyGraphId("custom:foo-.bar"), "custom id rejects a dot after a hyphen");
     assert(readiness.workflowIdFromFlag("wan22-ti2v-5b") === "wan", "shipped cli flag stays on the shipped graph");
     assert(
       readiness.workflowIdFromFlag("custom:wan22-ti2v-5b") === "custom:wan22-ti2v-5b",
@@ -2601,6 +2605,11 @@ async function checkCustomGraphs() {
     assert(
       info.comfyWorkflowFromModelName("ComfyUI custom:wan22-ti2v-5b · low-memory preset") === "custom:wan22-ti2v-5b",
       "a custom model name routes back to that id"
+    );
+    assert(
+      info.comfyWorkflowFromModelName("ComfyUI custom:hunyuan-video-1.5-720p-i2v") ===
+        "custom:hunyuan-video-1.5-720p-i2v",
+      "a dotted custom id round-trips from the model name"
     );
     assert(info.comfyWorkflowFromModelName(info.WAN_MODEL_NAME) === "wan", "shipped wan model name is unchanged");
 
@@ -4394,6 +4403,295 @@ async function checkPan2Example() {
   }
 }
 
+async function checkHunyuan15Example() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "hunyuan-video-1.5-720p-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "hunyuan-video-1.5-720p-i2v.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the HunyuanVideo 1.5 example is an API export");
+  assert(Object.keys(graph).length === 18, `HunyuanVideo 1.5 example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "DualCLIPLoader",
+    "CLIPVisionLoader",
+    "CLIPVisionEncode",
+    "UNETLoader",
+    "VAELoader",
+    "CLIPTextEncode",
+    "LoadImage",
+    "HunyuanVideo15ImageToVideo",
+    "ModelSamplingSD3",
+    "BasicScheduler",
+    "RandomNoise",
+    "KSamplerSelect",
+    "CFGGuider",
+    "SamplerCustomAdvanced",
+    "VAEDecode",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `HunyuanVideo 1.5 example includes ${name}`);
+  }
+  assert(classes.size === 17, `HunyuanVideo 1.5 example class count ${classes.size}`);
+  assert(
+    !classes.has("VAEDecodeTiled") && !classes.has("EasyCache") && !classes.has("HunyuanVideo15SuperResolution"),
+    "the example leaves out the bypassed tiled decode, cache, and upscaler"
+  );
+  assert(graph["11"]?.inputs?.type === "hunyuan_video_15" && graph["11"]?.inputs?.device === "default", "DualCLIPLoader type is hunyuan_video_15");
+  assert(graph["11"]?.inputs?.clip_name1 === "qwen_2.5_vl_7b_fp8_scaled.safetensors", "clip_name1 is the Qwen2.5 VL file");
+  assert(graph["11"]?.inputs?.clip_name2 === "byt5_small_glyphxl_fp16.safetensors", "clip_name2 is the ByT5 file");
+  assert(graph["12"]?.inputs?.unet_name === "hunyuanvideo1.5_720p_i2v_fp16.safetensors", "the diffusion file is the 720p I2V checkpoint");
+  assert(graph["12"]?.inputs?.weight_dtype === "default", "weight_dtype stays default");
+  assert(graph["81"]?.inputs?.clip_name === "sigclip_vision_patch14_384.safetensors", "the vision file is SigCLIP");
+  assert(graph["10"]?.inputs?.vae_name === "hunyuanvideo15_vae_fp16.safetensors", "the VAE is the HunyuanVideo 1.5 file");
+  assert(graph["130"]?.inputs?.shift === 7 && graph["130"]?.inputs?.model?.[0] === "12", "shift 7 reads the loader directly");
+  assert(graph["126"]?.inputs?.steps === 20 && graph["126"]?.inputs?.scheduler === "simple" && graph["126"]?.inputs?.denoise === 1, "the scheduler is 20 steps, simple, denoise 1");
+  assert(graph["129"]?.inputs?.cfg === 6, "CFG is 6");
+  assert(graph["128"]?.inputs?.sampler_name === "euler", "the sampler is euler");
+  assert(graph["78"]?.inputs?.width === 1280 && graph["78"]?.inputs?.height === 720 && graph["78"]?.inputs?.length === 121, "the export is 1280x720 and 121 frames");
+  assert(graph["101"]?.inputs?.fps === 24, "CreateVideo fps is 24");
+  assert(graph["102"]?.inputs?.format === "auto" && graph["102"]?.inputs?.["format.codec"] === "h264", "SaveVideo keeps auto and h264");
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `HunyuanVideo 1.5 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(valid.map.seed !== null && valid.map.steps !== null && valid.map.cfg !== null, "seed, steps, and CFG are named");
+  assert(valid.map.negativePrompt !== null && valid.map.endImage === null && valid.map.lowMemory === null, "the negative is named, and there is no end image or low-memory cap");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "4n+1", "frames use 24 fps and 4n+1");
+  assert(valid.map.frames?.min === 5 && valid.map.frames.max === 241, "frame bounds follow the latent minimum and the 10 second length");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 25, "one second becomes 25 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 97, "four seconds become 97 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.frames!.max) === 121, "five seconds become 121 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 241, "ten seconds become 241 frames");
+  assert(custom.snapFrameCount(12, valid.map.frames!, valid.map.frames!.max) === 241, "a longer shot stays at 241 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(!low.changes && /does nothing/.test(low.text), "low memory does nothing for this mapping");
+  const negativeBefore = graph["93"]?.inputs?.text;
+  assert(negativeBefore === "", "the negative text in the export is empty");
+  const promptBefore = graph["44"]?.inputs?.text;
+  assert(typeof promptBefore === "string" && promptBefore.includes("feathered young dinosaur"), "the positive text is the template caption");
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "A lantern over the water, the camera holds still.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["80"]?.inputs?.image === "harbor.png", "HunyuanVideo 1.5 injection writes the start image");
+  assert(injected["44"]?.inputs?.text === "A lantern over the water, the camera holds still.", "HunyuanVideo 1.5 injection writes the prompt");
+  assert(injected["44"]?.inputs?.text !== promptBefore, "the template prompt is replaced");
+  assert(injected["93"]?.inputs?.text === "", "the negative text stays empty");
+  assert(injected["127"]?.inputs?.noise_seed === 4242, "HunyuanVideo 1.5 injection writes the seed");
+  assert(injected["78"]?.inputs?.length === 97, "four seconds write 97 frames");
+  assert(injected["78"]?.inputs?.width === 1280 && injected["78"]?.inputs?.height === 720, "1920x1080 fits in 1280x720");
+  assert(injected["78"]?.inputs?.batch_size === 1, "batch size stays 1");
+  assert(injected["79"]?.inputs?.crop === "center", "CLIP vision crop stays center");
+  assert(injected["126"]?.inputs?.steps === 20 && injected["129"]?.inputs?.cfg === 6, "steps and CFG stay at the export until an override");
+  assert(injected["128"]?.inputs?.sampler_name === "euler" && injected["126"]?.inputs?.scheduler === "simple", "the sampler stays euler and simple");
+  assert(injected["130"]?.inputs?.shift === 7, "the shift stays 7");
+  assert(injected["101"]?.inputs?.fps === 24, "CreateVideo fps stays 24");
+  assert(injected["12"]?.inputs?.unet_name === "hunyuanvideo1.5_720p_i2v_fp16.safetensors", "injection does not rewrite the checkpoint");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 640,
+    height: 480,
+    lowMemory: true,
+  });
+  assert(small["78"]?.inputs?.width === 640 && small["78"]?.inputs?.height === 480, "a still inside the box is not enlarged");
+  assert(small["78"]?.inputs?.length === 97, "low memory does not change the frame count");
+  const snapped = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1000,
+    height: 600,
+    lowMemory: false,
+  });
+  assert(snapped["78"]?.inputs?.width === 1008 && snapped["78"]?.inputs?.height === 608, "sides snap to 16");
+  const overridden = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 30, cfg: 4 });
+  assert(overridden.applied.steps === 30 && overridden.applied.cfg === 4, "a step count and CFG are written");
+  assert(overridden.workflow["126"]?.inputs?.steps === 30 && overridden.workflow["129"]?.inputs?.cfg === 4, "the scheduler and the guider receive the override");
+  assert(overridden.notes.length === 0, "a named override does not add a skipped-input note");
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-hunyuan15.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, unknown>;
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "hunyuanvideo1.5_720p_i2v_fp16.safetensors",
+    "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "byt5_small_glyphxl_fp16.safetensors",
+    "sigclip_vision_patch14_384.safetensors",
+    "hunyuanvideo15_vae_fp16.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("hunyuanvideo1.5_720p"))?.folder === "models/diffusion_models", "the checkpoint is a diffusion file");
+  assert(slots.find((slot) => slot.input === "clip_name1")?.folder === "models/text_encoders", "clip_name1 is a text-encoder file");
+  assert(slots.find((slot) => slot.input === "clip_name2")?.folder === "models/text_encoders", "clip_name2 is a text-encoder file");
+  assert(slots.find((slot) => slot.filename.startsWith("sigclip"))?.folder === "models/clip_vision", "SigCLIP is a clip vision file");
+  assert(slots.find((slot) => slot.filename === "hunyuanvideo15_vae_fp16.safetensors")?.folder === "models/vae", "the VAE is a VAE file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, { source: "custom" });
+  assert(
+    ready.ok,
+    `HunyuanVideo 1.5 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+  const wrongType = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  wrongType.DualCLIPLoader.input.required.type = [["hunyuan_video"], {}];
+  const badType = readiness.checkComfyReadiness(graph, wrongType, slots, { source: "custom" });
+  const typeText = badType.inputBlocks.map((issue) => issue.nextStep).join("\n");
+  assert(!badType.ok && badType.blocksQueue, "a DualCLIPLoader type list without hunyuan_video_15 blocks the queue");
+  assert(typeText.includes("hunyuan_video_15") && typeText.includes("type"), `the type failure names hunyuan_video_15\n${typeText}`);
+
+  const absent = structuredClone(objectInfo);
+  for (const key of [
+    "DualCLIPLoader",
+    "CLIPVisionEncode",
+    "UNETLoader",
+    "HunyuanVideo15ImageToVideo",
+    "CFGGuider",
+    "SamplerCustomAdvanced",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    delete absent[key];
+  }
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  const nodeText = missingNodes.missingNodes.map((issue) => issue.nextStep).join("\n");
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing HunyuanVideo 1.5 core nodes block the queue");
+  for (const name of ["DualCLIPLoader", "HunyuanVideo15ImageToVideo", "CFGGuider", "SamplerCustomAdvanced", "CreateVideo", "SaveVideo"]) {
+    assert(nodeText.includes(name), `missing-node text names ${name}`);
+  }
+  assert(/does not install nodes/.test(nodeText) && /custom graph/.test(nodeText), "the missing-node line names a custom graph and does not offer to install it");
+  assert(!/VAEDecode/.test(nodeText) && !/LoadImage/.test(nodeText), "core nodes that the fixture still lists are not missing");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.DualCLIPLoader.input.required.clip_name1 = [[], {}];
+  bareFiles.DualCLIPLoader.input.required.clip_name2 = [[], {}];
+  bareFiles.CLIPVisionLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  for (const filename of [
+    "hunyuanvideo1.5_720p_i2v_fp16.safetensors",
+    "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "byt5_small_glyphxl_fp16.safetensors",
+    "sigclip_vision_patch14_384.safetensors",
+    "hunyuanvideo15_vae_fp16.safetensors",
+  ]) {
+    assert(fileText.includes(filename), `missing-file text names ${filename}`);
+  }
+  assert(
+    fileText.includes("models/diffusion_models") &&
+      fileText.includes("models/text_encoders") &&
+      fileText.includes("models/clip_vision") &&
+      fileText.includes("models/vae"),
+    "the file note names the four folders"
+  );
+  assert(/does not download weights/.test(fileText), "the file note does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:hunyuan-video-1.5-720p-i2v", missingFiles, {
+    title: "HunyuanVideo 1.5 720p image-to-video (example)",
+    file: "data/workflows/hunyuan-video-1.5-720p-i2v.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && /MISSING/.test(fileTable), "the check table fails the missing weights");
+  assert(fileTable.includes("hunyuanvideo1.5_720p_i2v_fp16.safetensors") && !fileTable.includes("VAEDecodeTiled"), "the weight table names the checkpoint");
+
+  const hyData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-hunyuan15-"));
+  const workflowDir = path.join(hyData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "hunyuan-video-1.5-720p-i2v.api.json"), path.join(workflowDir, "hunyuan-video-1.5-720p-i2v.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "hunyuan-video-1.5-720p-i2v.map.json"), path.join(workflowDir, "hunyuan-video-1.5-720p-i2v.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = hyData;
+  assert(
+    files.listCustomGraphSlugs().includes("hunyuan-video-1.5-720p-i2v"),
+    "the dotted slug is listed from data/workflows"
+  );
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("hunyuan check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: hyData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:hunyuan-video-1.5-720p-i2v"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when HunyuanVideo 1.5 nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing HunyuanVideo 1.5 nodes");
+    assert(nodeOut.includes("HunyuanVideo15ImageToVideo") && nodeOut.includes("DualCLIPLoader"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(/does not install nodes/.test(nodeOut), "comfy:check does not offer to install nodes");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:hunyuan-video-1.5-720p-i2v"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0, `comfy:check should fail when HunyuanVideo 1.5 weights are missing\n${fileOut}`);
+    assert(/Result: fail/.test(fileOut) && fileOut.includes("hunyuanvideo1.5_720p_i2v_fp16.safetensors"), `comfy:check names the checkpoint\n${fileOut}`);
+    assert(fileOut.includes("qwen_2.5_vl_7b_fp8_scaled.safetensors") && fileOut.includes("byt5_small_glyphxl_fp16.safetensors"), "comfy:check names both text encoders");
+    assert(fileOut.includes("sigclip_vision_patch14_384.safetensors") && fileOut.includes("hunyuanvideo15_vae_fp16.safetensors"), "comfy:check names the vision file and the VAE");
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download HunyuanVideo 1.5 weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:hunyuan-video-1.5-720p-i2v"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the HunyuanVideo 1.5 fixture\n${passOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(hyData, { recursive: true, force: true });
+  }
+}
+
 async function checkUpscale() {
   const graph = await import("../src/lib/upscale-graph");
   const storage = await import("../src/lib/storage");
@@ -4685,6 +4983,7 @@ async function main() {
   await checkCustomGraphs();
   await checkVimooExample();
   await checkPan2Example();
+  await checkHunyuan15Example();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");

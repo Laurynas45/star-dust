@@ -19,9 +19,12 @@ export const CUSTOM_GRAPH_PREFIX = "custom:";
 
 /**
  * Lowercase slug for a custom graph file pair.
- * One letter, then letters, digits, or hyphens. No dot, slash, or trailing hyphen.
+ * One letter, then letters, digits, hyphens, or a single dot between those.
+ * No slash, no "..", and no trailing hyphen or dot. At most 48 characters.
  */
-const CUSTOM_GRAPH_SLUG = /^[a-z][a-z0-9-]{0,47}$/;
+export const CUSTOM_GRAPH_SLUG_PATTERN = "[a-z](?:[a-z0-9]|[.-][a-z0-9])*";
+const CUSTOM_GRAPH_SLUG = new RegExp(`^${CUSTOM_GRAPH_SLUG_PATTERN}$`);
+const CUSTOM_GRAPH_SLUG_MAX = 48;
 
 /** A shipped graph, or custom:<slug>. Stored on settings, a project, and a shot. */
 export type ComfyGraphId = ComfyWorkflowId | `custom:${string}`;
@@ -41,7 +44,7 @@ export function isComfyWorkflowId(value: unknown): value is ComfyWorkflowId {
 export function customGraphSlug(value: string): string | null {
   if (!value.startsWith(CUSTOM_GRAPH_PREFIX)) return null;
   const slug = value.slice(CUSTOM_GRAPH_PREFIX.length);
-  if (!CUSTOM_GRAPH_SLUG.test(slug) || slug.endsWith("-")) return null;
+  if (slug.length > CUSTOM_GRAPH_SLUG_MAX || !CUSTOM_GRAPH_SLUG.test(slug)) return null;
   return slug;
 }
 

@@ -1,5 +1,13 @@
 import { formatCustomProviderNote, type CustomGraphNote } from "./custom-workflow";
-import { AppSettings, ComfyGraphId, ComfyWorkflowId, isComfyWorkflowId, isCustomGraphId, ProviderId } from "./types";
+import {
+  AppSettings,
+  CUSTOM_GRAPH_SLUG_PATTERN,
+  ComfyGraphId,
+  ComfyWorkflowId,
+  isComfyWorkflowId,
+  isCustomGraphId,
+  ProviderId,
+} from "./types";
 
 export const LOW_MEMORY_MARK = " · low-memory preset";
 /** Appended when an LTX graph will decode the audio latent into the mp4. */
@@ -208,7 +216,7 @@ export function compareGraphIds(a: ComfyGraphId, b: ComfyGraphId): number {
 
 export function comfyWorkflowFromModelName(modelName?: string): ComfyGraphId | null {
   if (!modelName) return null;
-  const custom = /^ComfyUI (custom:[a-z][a-z0-9-]{0,47})(?: · low-memory preset)?$/.exec(modelName);
+  const custom = new RegExp(`^ComfyUI (custom:${CUSTOM_GRAPH_SLUG_PATTERN})(?: · low-memory preset)?$`).exec(modelName);
   if (custom && isCustomGraphId(custom[1])) return custom[1];
   if (modelName.includes("MiniMax H3")) return "minimax-h3";
   if (modelName.includes("FLF2V")) return "wan-flf";
