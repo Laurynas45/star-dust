@@ -18,7 +18,7 @@ import {
   preflightBox,
   validateCustomGraph,
 } from "./custom-workflow";
-import { customGraphSlug, isCustomGraphId } from "./types";
+import { CUSTOM_GRAPH_SLUG_PATTERN, customGraphSlug, isCustomGraphId } from "./types";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
@@ -42,8 +42,8 @@ export function listCustomGraphSlugs(): string[] {
   if (!fs.existsSync(dir)) return [];
   const slugs = new Set<string>();
   for (const name of fs.readdirSync(dir)) {
-    const api = /^([a-z][a-z0-9-]{0,47})\.api\.json$/.exec(name);
-    const map = /^([a-z][a-z0-9-]{0,47})\.map\.json$/.exec(name);
+    const api = new RegExp(`^(${CUSTOM_GRAPH_SLUG_PATTERN})\\.api\\.json$`).exec(name);
+    const map = new RegExp(`^(${CUSTOM_GRAPH_SLUG_PATTERN})\\.map\\.json$`).exec(name);
     const slug = api?.[1] ?? map?.[1];
     if (slug && customGraphSlug(`custom:${slug}`)) slugs.add(slug);
   }

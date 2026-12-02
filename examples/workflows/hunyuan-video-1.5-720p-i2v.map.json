@@ -1,0 +1,25 @@
+{
+  "name": "HunyuanVideo 1.5 720p image-to-video (example)",
+  "startImage": { "node": "80", "input": "image" },
+  "prompt": { "node": "44", "input": "text" },
+  "negativePrompt": { "node": "93", "input": "text" },
+  "seed": { "node": "127", "input": "noise_seed" },
+  "steps": { "node": "126", "input": "steps" },
+  "cfg": { "node": "129", "input": "cfg" },
+  "frames": {
+    "node": "78",
+    "input": "length",
+    "fps": 24,
+    "rule": "4n+1",
+    "min": 5,
+    "max": 241
+  },
+  "size": {
+    "width": { "node": "78", "input": "width" },
+    "height": { "node": "78", "input": "height" },
+    "maxWidth": 1280,
+    "maxHeight": 720,
+    "snap": 16
+  },
+  "output": { "node": "102" }
+}

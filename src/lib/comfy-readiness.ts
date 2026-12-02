@@ -1007,6 +1007,8 @@ function folderForLiteral(classType: string, input: string): string | null {
   if (input === "vae_name") return VAE_FOLDER;
   if (input === "text_encoder" || input === "qwen_name" || input === "byt5_name") return TEXT_ENCODERS;
   if (input === "clip_name") return classType === "CLIPVisionLoader" ? CLIP_VISION : TEXT_ENCODERS;
+  // DualCLIPLoader names two text-encoder files. clip_name stays the single-file loaders.
+  if ((input === "clip_name1" || input === "clip_name2") && classType === "DualCLIPLoader") return TEXT_ENCODERS;
   if (input === "model_name") {
     if (classType === "LatentUpscaleModelLoader") return LATENT_UPSCALE;
     if (classType === "UpscaleModelLoader") return UPSCALE;
