@@ -439,6 +439,7 @@ export function describeProviderUse(opts: {
         sendsSeed: false,
         sendsSteps: false,
         sendsCfg: false,
+        loadsLoras: false,
         sendsFrames: false,
         sendsSize: false,
         frameSummary: "",

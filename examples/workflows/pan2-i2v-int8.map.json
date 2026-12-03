@@ -21,5 +21,6 @@
     "maxHeight": 704,
     "snap": 32
   },
+  "model": [{ "node": "1" }],
   "output": { "node": "11" }
 }

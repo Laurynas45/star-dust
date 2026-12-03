@@ -2,6 +2,7 @@ import { createHash, randomInt } from "crypto";
 import fs from "fs";
 import { completedTakesFor, cutTake } from "./chain-stale";
 import { resolveComfyChoice } from "./comfy-choice";
+import { customGraphLoadsLoras } from "./custom-workflow-files";
 import { effectiveLoras, loraInputToken, shouldInjectLoras } from "./loras";
 import { effectiveSampler, samplerKeyToken } from "./sampler";
 import { planSampler } from "./sampler-run";
@@ -168,7 +169,7 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
   const comfy =
     provider === "comfyui" ? resolveComfyChoice({ settings, project, shot }) : undefined;
   const loraToken =
-    project && comfy && shouldInjectLoras(comfy.workflow)
+    project && comfy && clipLoadsLoras(comfy.workflow)
       ? loraInputToken(effectiveLoras(project, shot))
       : "";
   const samplerToken = samplerTokenFor(provider, comfy?.workflow ?? null, project, shot);
@@ -188,6 +189,11 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
     ...(loraToken ? { loras: loraToken } : {}),
     ...(samplerToken ? { sampler: samplerToken } : {}),
   };
+}
+
+function clipLoadsLoras(workflow: string): boolean {
+  if (shouldInjectLoras(workflow)) return true;
+  return customGraphLoadsLoras(workflow);
 }
 
 function samplerTokenFor(

@@ -134,7 +134,8 @@ export interface Project {
   outputHeight: number | null;
   /**
    * ComfyUI LoRAs for shots that do not set their own list.
-   * Empty means none. Not applied on Mock, fal, Replicate, SVD, or a custom graph.
+   * Empty means none. Not applied on Mock, fal, or Replicate.
+   * SVD does not apply them. A custom graph applies them only when its mapping names a model output.
    */
   loras: LoraRef[];
   /**

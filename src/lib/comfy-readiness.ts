@@ -346,11 +346,66 @@ export function modelChoicesFromInput(spec: unknown): string[] | null {
   return null;
 }
 
+export type ModelOutputAnchor = {
+  node: string;
+  output: number;
+};
+
+/**
+ * Each named output must be MODEL on that node's /object_info list.
+ * An unknown class is left to the missing-node check.
+ * An empty anchor list adds nothing.
+ */
+export function customModelOutputErrors(
+  workflow: unknown,
+  anchors: readonly ModelOutputAnchor[],
+  objectInfo: unknown
+): { node: string; message: string }[] {
+  if (anchors.length === 0 || !isRecord(objectInfo)) return [];
+  const nodes = collectNodes(workflow);
+  const errors: { node: string; message: string }[] = [];
+  for (const anchor of anchors) {
+    const found = nodes.find((entry) => entry.id === anchor.node);
+    if (!found) {
+      errors.push({ node: anchor.node, message: `model node "${anchor.node}" is not in the graph.` });
+      continue;
+    }
+    const classType = found.node.class_type ?? "";
+    const info = objectInfo[classType];
+    if (!isRecord(info)) continue;
+    const outputs = info.output;
+    const listed = Array.isArray(outputs) ? outputs.filter((item): item is string => typeof item === "string") : [];
+    if (!Array.isArray(outputs) || listed.length === 0 || listed.length !== outputs.length) {
+      errors.push({
+        node: anchor.node,
+        message: `model node "${anchor.node}" (${classType}) has no output list in /object_info, so Star Dust cannot confirm a MODEL output.`,
+      });
+      continue;
+    }
+    const slot = listed[anchor.output];
+    const names = listed.join(", ");
+    if (slot === undefined) {
+      errors.push({
+        node: anchor.node,
+        message: `model node "${anchor.node}" (${classType}) has no output ${anchor.output}. /object_info lists ${names}.`,
+      });
+      continue;
+    }
+    if (slot !== "MODEL") {
+      errors.push({
+        node: anchor.node,
+        message: `model node "${anchor.node}" (${classType}) output ${anchor.output} is ${slot}, not MODEL. /object_info lists ${names}.`,
+      });
+    }
+  }
+  return errors;
+}
+
 export function checkComfyReadiness(
   workflow: unknown,
   objectInfo: unknown,
   slots: readonly ModelSlot[],
-  opts?: { source?: "shipped" | "custom" }
+  opts?: { source?: "shipped" | "custom"; modelAnchors?: readonly ModelOutputAnchor[] }
 ): ComfyReadiness {
   if (!isRecord(objectInfo)) {
     const issue: ReadinessIssue = {
@@ -438,6 +493,17 @@ export function checkComfyReadiness(
           nextStep: missingFileStep(slot),
         });
       }
+    }
+  }
+
+  if (opts?.modelAnchors && opts.modelAnchors.length > 0 && isRecord(objectInfo)) {
+    for (const error of customModelOutputErrors(workflow, opts.modelAnchors, objectInfo)) {
+      missingNodes.push({
+        kind: "node",
+        classType: "mapping",
+        nodeId: error.node,
+        nextStep: error.message,
+      });
     }
   }
 

@@ -2616,6 +2616,11 @@ async function checkCustomGraphs() {
     const valid = custom.validateCustomGraph(exampleGraph, exampleMap);
     assert(valid.ok, `example mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
     if (!valid.ok) throw new Error("unreachable");
+    assert(
+      valid.map.model.length === 1 && valid.map.model[0]?.node === "1" && valid.map.model[0]?.output === 0,
+      "the example names UNETLoader node 1"
+    );
+    assert(exampleGraph["1"]?.class_type === "UNETLoader", "node 1 is the diffusion loader");
     for (const seconds of [1, 2, 4, 5, 10]) {
       assert(
         custom.snapFrameCount(seconds, valid.map.frames!, valid.map.frames!.max) === wan.wanFrameCount(seconds),
@@ -2794,7 +2799,9 @@ async function checkCustomGraphs() {
           weight_dtype: [["default"], {}],
         },
       },
+      output: ["MODEL"],
     };
+    objectInfo.LoadImage = { input: { required: {} }, output: ["IMAGE", "MASK"] };
     objectInfo.CLIPLoader = {
       input: {
         required: {
@@ -2823,10 +2830,23 @@ async function checkCustomGraphs() {
       slots.some((slot) => slot.filename === "wan2.2_ti2v_5B_fp16.safetensors"),
       "literal slots read the diffusion file"
     );
-    const ready = readiness.checkComfyReadiness(valid.nodes, objectInfo, slots, { source: "custom" });
+    const ready = readiness.checkComfyReadiness(valid.nodes, objectInfo, slots, {
+      source: "custom",
+      modelAnchors: valid.map.model,
+    });
     assert(
       ready.ok,
       `example graph should pass the fixture: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+    );
+    const imageAnchor = readiness.checkComfyReadiness(valid.nodes, objectInfo, slots, {
+      source: "custom",
+      modelAnchors: [{ node: "7", output: 0 }],
+    });
+    assert(!imageAnchor.ok && imageAnchor.blocksQueue, "a named image output blocks the custom graph");
+    assert(
+      /not MODEL/.test(imageAnchor.missingNodes.map((issue) => issue.nextStep).join("\n")) &&
+        /IMAGE/.test(imageAnchor.missingNodes.map((issue) => issue.nextStep).join("\n")),
+      `the image output is named\n${imageAnchor.missingNodes.map((issue) => issue.nextStep).join("\n")}`
     );
     assert(ready.inputNotes.some((note) => note.input === "custom_flag"), "an omitted required input is a note");
     const filled = readiness.fillMissingRequiredInputs(valid.nodes, objectInfo, slots);
@@ -2969,6 +2989,7 @@ async function checkCustomGraphs() {
     assert(/does not download weights/.test(described.providerNote), "the custom note does not offer to download weights");
     assert(/licence/.test(described.providerNote), "the custom note says the licence is the user's");
     assert(/4n\+1/.test(described.providerNote), "the custom note names the length rule");
+    assert(/mapped model output/.test(described.providerNote), "the custom note says a LoRA list is inserted");
     assert(!/does not read the text prompt/.test(described.providerNote), "the example is not described as SVD");
     const bareNote = info.describeProviderUse({
       provider: "comfyui",
@@ -3314,6 +3335,197 @@ async function checkLoras() {
       assert(readers.length >= 2, `${id} sends the LoRA stack to every model consumer`);
     }
   }
+
+  const custom = await import("../src/lib/custom-workflow");
+  const customFiles = await import("../src/lib/custom-workflow-files");
+  const renderLib = await import("../src/lib/render");
+  const pair: Record<string, Node> = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "high.safetensors" }, _meta: { title: "High-noise diffusion" } },
+    "2": { class_type: "UNETLoader", inputs: { unet_name: "low.safetensors" }, _meta: { title: "Low-noise diffusion" } },
+    "3": { class_type: "KSampler", inputs: { model: ["1", 0], steps: 20, cfg: 5 } },
+    "4": { class_type: "KSampler", inputs: { model: ["2", 0], steps: 20, cfg: 5 } },
+    "5": { class_type: "LoadImage", inputs: { image: "start.png" } },
+    "6": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "base.safetensors" } },
+    "7": { class_type: "KSampler", inputs: { model: ["6", 1], clip: ["6", 0], steps: 8, cfg: 1 } },
+  };
+  const pairMap = {
+    name: "Pair",
+    startImage: { node: "5", input: "image" },
+    output: { node: "3" },
+    model: [{ node: "1" }, { node: "2", output: 0 }],
+  };
+  const mapped = custom.validateCustomGraph(pair, pairMap);
+  assert(mapped.ok, `pair mapping should validate: ${mapped.ok ? "" : mapped.errors.join(" | ")}`);
+  if (!mapped.ok) throw new Error("unreachable");
+  assert(mapped.map.model.length === 2 && mapped.map.model[1]?.output === 0, "an omitted output is 0");
+  assert(loraLib.workflowLoadsLoras("custom:pair", mapped.map.model), "a named model loads LoRAs");
+  const injectedPair = graphLib.injectModelLoras(pair, stack, mapped.map.model);
+  const highChain = chainFrom(injectedPair, "1");
+  const lowChain = chainFrom(injectedPair, "2");
+  assert(highChain.chain.length === stack.length && lowChain.chain.length === stack.length, "each named loader gets the list");
+  assert(highChain.chain[0]?.name === stack[0].name && lowChain.chain[1]?.strength === 0.6, "the same list is written on both");
+  assert(
+    Array.isArray(injectedPair["3"]?.inputs?.model) && injectedPair["3"]?.inputs?.model[0] === highChain.end,
+    "the high sampler reads the high chain"
+  );
+  assert(
+    Array.isArray(injectedPair["4"]?.inputs?.model) && injectedPair["4"]?.inputs?.model[0] === lowChain.end,
+    "the low sampler reads the low chain"
+  );
+  assert(injectedPair["3"]?.inputs?.steps === 20 && injectedPair["4"]?.inputs?.cfg === 5, "steps and CFG stay on the custom graph");
+  const slotOne = graphLib.injectModelLoras(pair, stack, [{ node: "6", output: 1 }]);
+  assert(
+    Array.isArray(slotOne["7"]?.inputs?.model) &&
+      slotOne["7"]?.inputs?.model[0] !== "6" &&
+      slotOne["7"]?.inputs?.clip?.[0] === "6" &&
+      slotOne["7"]?.inputs?.clip?.[1] === 0,
+    "only the named output is rewired"
+  );
+  assert(
+    Array.isArray(slotOne["lora_6_1"]?.inputs?.model) && slotOne["lora_6_1"]?.inputs?.model[0] === "6" && slotOne["lora_6_1"]?.inputs?.model[1] === 1,
+    "the first LoRA reads the named output"
+  );
+
+  const plainMap = { name: "Plain", startImage: { node: "5", input: "image" }, output: { node: "3" } };
+  const plain = custom.validateCustomGraph(pair, plainMap);
+  assert(plain.ok && plain.map.model.length === 0, "a mapping without model has no anchors");
+  if (!plain.ok) throw new Error("unreachable");
+  assert(!loraLib.workflowLoadsLoras("custom:plain", plain.map.model), "a mapping without model does not load LoRAs");
+  const plainBefore = JSON.stringify(pair);
+  const plainInjected = graphLib.injectModelLoras(pair, stack, plain.map.model);
+  assert(plainInjected === pair && JSON.stringify(pair) === plainBefore, "a custom graph without model is not changed");
+  const emptyList = loraLib.effectiveLoras({ loras: stack }, { loras: [] });
+  assert(emptyList.length === 0, "an empty shot list loads none");
+  const emptyInjected = graphLib.injectModelLoras(pair, emptyList, mapped.map.model);
+  assert(emptyInjected === pair, "an empty shot list leaves the custom graph untouched");
+
+  const badNode = custom.validateCustomGraph(pair, { ...pairMap, model: [{ node: "999" }] });
+  assert(!badNode.ok, "a bad model node id is refused");
+  if (badNode.ok) throw new Error("unreachable");
+  assert(
+    badNode.errors.some((error) => error === 'model node "999" is not in the graph.'),
+    `bad model node was not named\n${badNode.errors.join("\n")}`
+  );
+  const badOutput = custom.validateCustomGraph(pair, { ...pairMap, model: [{ node: "1", output: 1.5 }] });
+  assert(!badOutput.ok && badOutput.errors.some((error) => /output must be a whole number/.test(error)), "a fractional output is refused");
+  const imageInfo = {
+    UNETLoader: { output: ["MODEL"] },
+    LoadImage: { output: ["IMAGE", "MASK"] },
+    KSampler: { output: ["LATENT"] },
+  };
+  const imageErrors = readiness.customModelOutputErrors(pair, [{ node: "5", output: 0 }], imageInfo);
+  assert(
+    imageErrors.length === 1 && /not MODEL/.test(imageErrors[0]?.message ?? "") && /IMAGE/.test(imageErrors[0]?.message ?? ""),
+    `LoadImage is not a MODEL output\n${imageErrors.map((error) => error.message).join("\n")}`
+  );
+  assert(readiness.customModelOutputErrors(pair, [{ node: "1", output: 0 }], imageInfo).length === 0, "UNETLoader output 0 is MODEL");
+  const pastEnd = readiness.customModelOutputErrors(pair, [{ node: "1", output: 2 }], imageInfo);
+  assert(pastEnd.length === 1 && /has no output 2/.test(pastEnd[0]?.message ?? ""), "an output past the list is an error");
+
+  const workflowDir = path.join(dataDir, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.writeFileSync(path.join(workflowDir, "lora-plain.api.json"), JSON.stringify(pair));
+  fs.writeFileSync(path.join(workflowDir, "lora-plain.map.json"), JSON.stringify(plainMap));
+  fs.writeFileSync(path.join(workflowDir, "lora-anchored.api.json"), JSON.stringify(pair));
+  fs.writeFileSync(path.join(workflowDir, "lora-anchored.map.json"), JSON.stringify(pairMap));
+  fs.writeFileSync(path.join(workflowDir, "lora-image.api.json"), JSON.stringify(pair));
+  fs.writeFileSync(
+    path.join(workflowDir, "lora-image.map.json"),
+    JSON.stringify({ ...plainMap, name: "Image", model: [{ node: "5" }] })
+  );
+  const imageCheck = run.assessWorkflows(["custom:lora-image"], imageInfo);
+  assert(imageCheck.length === 1 && !imageCheck[0]?.ok && imageCheck[0]?.blocksQueue, "comfy:check readiness fails a non-MODEL output");
+  assert(
+    /not MODEL/.test(imageCheck[0]?.missingNodes.map((issue) => issue.nextStep).join("\n") ?? ""),
+    "the readiness row names the output type"
+  );
+  const modelCheck = run.assessWorkflows(["custom:lora-anchored"], imageInfo);
+  const modelText = [
+    ...(modelCheck[0]?.missingNodes ?? []),
+    ...(modelCheck[0]?.missingModels ?? []),
+    ...(modelCheck[0]?.inputBlocks ?? []),
+  ]
+    .map((issue) => issue.nextStep)
+    .join("\n");
+  assert(
+    !modelText.includes("not MODEL") && !modelText.includes("no output list"),
+    `a MODEL output is not a mapping error\n${modelText}`
+  );
+
+  const settingsBefore = storage.getSettings();
+  storage.saveSettings({ provider: "comfyui", comfyuiWorkflow: "svd" });
+  const noteProject = storage.createProject("Custom LoRA note", "", [{ name: "style.safetensors", strength: 1 }]);
+  const noteStill = storage.saveUpload(noteProject.id, "still.png", solidPng(dataDir, "custom-lora-still.png", "teal"));
+  const plainShot = storage.createShot({
+    projectId: noteProject.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: noteStill,
+    comfyuiWorkflow: "custom:lora-plain",
+  });
+  const plainKey = keys.desiredClipKey(plainShot);
+  storage.updateProject(noteProject.id, { loras: [{ name: "other.safetensors", strength: 0.4 }] });
+  assert(keys.desiredClipKey(storage.getShot(plainShot.id)!) === plainKey, "LoRAs do not change the key when the mapping names no model");
+  const plainRender = renderLib.renderShot(plainShot.id);
+  assert(plainRender.ok, `plain custom render failed: ${plainRender.ok ? "" : plainRender.error}`);
+  if (plainRender.ok) {
+    assert(
+      /LoRAs were not applied/.test(plainRender.jobs[0]?.providerNote ?? "") &&
+        /does not name a diffusion model/.test(plainRender.jobs[0]?.providerNote ?? ""),
+      `the job note should say LoRAs were not applied\n${plainRender.jobs[0]?.providerNote}`
+    );
+  }
+  const emptyShot = storage.createShot({
+    projectId: noteProject.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: noteStill,
+    comfyuiWorkflow: "custom:lora-plain",
+    loras: [],
+  });
+  const clearedRender = renderLib.renderShot(emptyShot.id);
+  assert(clearedRender.ok, `empty shot render failed: ${clearedRender.ok ? "" : clearedRender.error}`);
+  if (clearedRender.ok) {
+    assert(
+      !/LoRAs were not applied/.test(clearedRender.jobs[0]?.providerNote ?? ""),
+      "an empty shot list does not add the unused-LoRA note"
+    );
+  }
+  storage.updateShot(plainShot.id, { loras: [] });
+  const anchoredShot = storage.createShot({
+    projectId: noteProject.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: noteStill,
+    comfyuiWorkflow: "custom:lora-anchored",
+    loras: null,
+  });
+  const anchoredBefore = keys.desiredClipKey(anchoredShot);
+  storage.updateProject(noteProject.id, { loras: [{ name: "style.safetensors", strength: 1 }] });
+  assert(keys.desiredClipKey(storage.getShot(anchoredShot.id)!) !== anchoredBefore, "a mapped model puts LoRAs in the content key");
+  const anchoredRender = renderLib.renderShot(anchoredShot.id);
+  assert(anchoredRender.ok, `anchored render failed: ${anchoredRender.ok ? "" : anchoredRender.error}`);
+  if (anchoredRender.ok) {
+    assert(!/LoRAs were not applied/.test(anchoredRender.jobs[0]?.providerNote ?? ""), "a mapped model does not say LoRAs were skipped");
+    assert(/mapped model output/.test(anchoredRender.jobs[0]?.providerNote ?? ""), "a mapped model says the list is inserted");
+  }
+  assert(
+    renderLib.lorasForProjectCheck(noteProject.id).some((lora) => lora.name === "style.safetensors"),
+    "the project check includes LoRAs for the anchored shot"
+  );
+  storage.updateShot(anchoredShot.id, { loras: [] });
+  storage.updateShot(plainShot.id, { loras: [] });
+  assert(renderLib.lorasForProjectCheck(noteProject.id).length === 0, "empty shot lists ask the check for no LoRA files");
+  assert(!customFiles.customGraphLoadsLoras("custom:lora-plain"), "the plain graph does not load LoRAs");
+  assert(customFiles.customGraphLoadsLoras("custom:lora-anchored"), "the anchored graph loads LoRAs");
+  storage.saveSettings({
+    provider: settingsBefore.provider,
+    comfyuiWorkflow: settingsBefore.comfyuiWorkflow,
+    comfyLowMemory: settingsBefore.comfyLowMemory,
+  });
 
   const fixture = JSON.parse(
     fs.readFileSync(path.join(process.cwd(), "fixtures", "comfyui", "object-info-loras.json"), "utf8")
@@ -3984,6 +4196,11 @@ async function checkVimooExample() {
   const valid = custom.validateCustomGraph(graph, mapping);
   assert(valid.ok, `Vimoo mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
   if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "1" && valid.map.model[0]?.output === 0,
+    "Vimoo names the model loader"
+  );
+  assert(graph["1"]?.class_type === "VimooModelLoader", "node 1 is VimooModelLoader");
   assert(valid.map.seed === null && valid.map.steps === null && valid.map.cfg === null, "seed, steps, and CFG stay unnamed");
   assert(valid.map.negativePrompt === null && valid.map.endImage === null && valid.map.lowMemory === null, "no negative, end image, or low-memory cap");
   assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "4n+1", "frames use 24 fps and 4n+1");
@@ -4053,7 +4270,10 @@ async function checkVimooExample() {
   assert(slots.find((slot) => slot.filename.startsWith("vimoo_v1_siglip"))?.folder === "models/clip_vision", "SigLIP is a clip vision file");
   assert(slots.find((slot) => slot.filename.startsWith("vimoo_v1_lite_bf16"))?.folder === "models/diffusion_models", "the checkpoint is a diffusion file");
   assert(slots.find((slot) => slot.input === "lora_name")?.folder === "models/loras", "the distilled adapter is a LoRA file");
-  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, { source: "custom" });
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
   assert(
     ready.ok,
     `Vimoo fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
@@ -4213,6 +4433,11 @@ async function checkPan2Example() {
   const valid = custom.validateCustomGraph(graph, mapping);
   assert(valid.ok, `PAN 2 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
   if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "1" && valid.map.model[0]?.output === 0,
+    "PAN 2 names UNETLoader node 1"
+  );
+  assert(graph["1"]?.class_type === "UNETLoader", "PAN 2 node 1 is UNETLoader");
   assert(valid.map.seed !== null && valid.map.steps !== null && valid.map.cfg !== null, "seed, steps, and CFG are named");
   assert(valid.map.negativePrompt !== null && valid.map.endImage === null && valid.map.lowMemory === null, "the negative is named, and there is no end image or low-memory cap");
   assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "4n+1", "frames use 24 fps and 4n+1");
@@ -4286,7 +4511,10 @@ async function checkPan2Example() {
   assert(slots.find((slot) => slot.filename.startsWith("pan2_int8"))?.folder === "models/diffusion_models", "the checkpoint is a diffusion file");
   assert(slots.find((slot) => slot.filename.startsWith("qwen3.5_9b"))?.folder === "models/text_encoders", "the text encoder is a text-encoder file");
   assert(slots.find((slot) => slot.filename === "wan2.2_vae.safetensors")?.folder === "models/vae", "the VAE is a VAE file");
-  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, { source: "custom" });
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
   assert(
     ready.ok,
     `PAN 2 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
@@ -4462,6 +4690,11 @@ async function checkHunyuan15Example() {
   const valid = custom.validateCustomGraph(graph, mapping);
   assert(valid.ok, `HunyuanVideo 1.5 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
   if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "12" && valid.map.model[0]?.output === 0,
+    "HunyuanVideo 1.5 names UNETLoader node 12"
+  );
+  assert(graph["12"]?.class_type === "UNETLoader", "HunyuanVideo 1.5 node 12 is UNETLoader");
   assert(valid.map.seed !== null && valid.map.steps !== null && valid.map.cfg !== null, "seed, steps, and CFG are named");
   assert(valid.map.negativePrompt !== null && valid.map.endImage === null && valid.map.lowMemory === null, "the negative is named, and there is no end image or low-memory cap");
   assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "4n+1", "frames use 24 fps and 4n+1");
@@ -4543,7 +4776,10 @@ async function checkHunyuan15Example() {
   assert(slots.find((slot) => slot.input === "clip_name2")?.folder === "models/text_encoders", "clip_name2 is a text-encoder file");
   assert(slots.find((slot) => slot.filename.startsWith("sigclip"))?.folder === "models/clip_vision", "SigCLIP is a clip vision file");
   assert(slots.find((slot) => slot.filename === "hunyuanvideo15_vae_fp16.safetensors")?.folder === "models/vae", "the VAE is a VAE file");
-  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, { source: "custom" });
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
   assert(
     ready.ok,
     `HunyuanVideo 1.5 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`

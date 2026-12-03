@@ -102,6 +102,12 @@ export function listCustomGraphCards(): CustomGraphCard[] {
   });
 }
 
+/** True when this custom graph's mapping names a model output. A shipped id is false. */
+export function customGraphLoadsLoras(id: string): boolean {
+  const note = describeCustomGraph(id);
+  return note.ok && note.loadsLoras;
+}
+
 export function describeCustomGraph(id: string): CustomGraphNote {
   const slug = isCustomGraphId(id) ? customGraphSlug(id) : null;
   if (!slug) return noteFromFailure(`custom:invalid`, [`${id} is not a usable custom graph id.`]);

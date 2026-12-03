@@ -786,7 +786,8 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
   }
 
   const readiness = await checkComfyServer([plan.workflow], { base, source });
-  const requestedLoras = shouldInjectLoras(plan.workflow) ? lorasForJob(job) : [];
+  const customLoadsLoras = customGraph != null && customGraph.map.model.length > 0;
+  const requestedLoras = shouldInjectLoras(plan.workflow) || customLoadsLoras ? lorasForJob(job) : [];
   // Stand-in servers used in tests do not expose /object_info. A real ComfyUI does.
   // The render API refuses a 404 before a job exists. Here, 404 keeps the older path.
   if (!(readiness.httpStatus === 404 && !readiness.reachable) && readiness.blocksQueue) {
@@ -930,7 +931,12 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     });
   }
 
-  if (requestedLoras.length > 0) workflow = injectModelLoras(workflow, requestedLoras);
+  if (requestedLoras.length > 0) {
+    workflow =
+      customGraph && isCustomGraphId(plan.workflow)
+        ? injectModelLoras(workflow, requestedLoras, customGraph.map.model)
+        : injectModelLoras(workflow, requestedLoras);
+  }
   workflow = applySampler(workflow, plan.workflow, samplerForJob(job), customGraph);
 
   // Stand-in servers used in tests do not expose /object_info. Leave the graph alone then.

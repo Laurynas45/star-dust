@@ -55,7 +55,7 @@ export interface TakeManifest {
   seed: number | null;
   /** True when the shot was pinned to this number. */
   seedPinned: boolean;
-  /** LoRAs the shot would send on a shipped ComfyUI graph. Empty means none. */
+  /** LoRAs the shot would send when the graph loads them. Empty means none. */
   loras: LoraRef[];
   /** Present when the shot or project sets a step count. */
   steps?: number;

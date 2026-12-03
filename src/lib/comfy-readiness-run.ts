@@ -86,6 +86,7 @@ export function assessWorkflows(ids: readonly ComfyGraphId[], objectInfo: unknow
         id,
         checkComfyReadiness(loaded.graph.nodes, objectInfo, literalModelSlots(loaded.graph.nodes), {
           source: "custom",
+          modelAnchors: loaded.graph.map.model,
         }),
         { title: loaded.graph.map.name, file: loaded.graph.apiFile }
       )

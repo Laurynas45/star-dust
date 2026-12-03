@@ -20,6 +20,15 @@ export type InputBinding = {
   input: string;
 };
 
+/**
+ * A MODEL output LoRAs are chained after.
+ * output is the slot index. The mapping file may omit it, and then it is 0.
+ */
+export type CustomModelAnchor = {
+  node: string;
+  output: number;
+};
+
 export type FrameRule = {
   /** The text from the mapping, such as 4n+1. */
   text: string;
@@ -60,6 +69,11 @@ export type CustomGraphMap = {
   steps: InputBinding | null;
   /** Where a CFG override is written. Null when the mapping does not name one. */
   cfg: InputBinding | null;
+  /**
+   * MODEL outputs a LoRA list is chained after.
+   * Empty when the mapping does not name one. The graph is then left alone.
+   */
+  model: CustomModelAnchor[];
   frames: CustomFrameMap | null;
   size: CustomSizeMap | null;
   endImage: InputBinding | null;
@@ -91,6 +105,8 @@ export type CustomGraphCard = {
   detail: string;
   needsEndImage: boolean;
   readsPrompt: boolean;
+  /** True when the mapping names a MODEL output for a LoRA list. */
+  loadsLoras: boolean;
 };
 
 const MAP_KEYS = [
@@ -101,6 +117,7 @@ const MAP_KEYS = [
   "seed",
   "steps",
   "cfg",
+  "model",
   "frames",
   "size",
   "endImage",
@@ -109,6 +126,7 @@ const MAP_KEYS = [
 ] as const;
 
 const BINDING_KEYS = ["node", "input"] as const;
+const MODEL_ENTRY_KEYS = ["node", "output"] as const;
 const FRAME_KEYS = ["node", "input", "fps", "rule", "min", "max"] as const;
 const SIZE_KEYS = ["width", "height", "maxWidth", "maxHeight", "snap"] as const;
 const LOW_KEYS = ["maxFrames", "maxWidth", "maxHeight"] as const;
@@ -149,6 +167,7 @@ export function validateCustomGraph(
   const nodes = readGraph(graph, errors);
   const draft = readMap(mapping, errors);
   if (nodes && draft.bindings.length > 0) checkBindings(nodes, draft.bindings, errors);
+  if (nodes && draft.model.length > 0) checkModelNodes(nodes, draft.model, errors);
   if (!draft.map || errors.length > 0 || !nodes) {
     return { ok: false, errors: errors.length > 0 ? errors : ["The mapping could not be read."] };
   }
@@ -217,6 +236,7 @@ export function customGraphCard(graph: CustomGraph): CustomGraphCard {
     detail: `${graph.apiFile} and ${graph.mapFile}. The video is read from node ${graph.map.output.node}.`,
     needsEndImage: graph.map.endImage !== null,
     readsPrompt: graph.map.prompt !== null,
+    loadsLoras: graph.map.model.length > 0,
   };
 }
 
@@ -235,6 +255,7 @@ export function failedCustomCard(id: `custom:${string}`, slug: string, errors: s
     detail: formatCustomGraphFailure(id, errors),
     needsEndImage: false,
     readsPrompt: false,
+    loadsLoras: false,
   };
 }
 
@@ -249,6 +270,8 @@ export type CustomGraphNote = {
   sendsSeed: boolean;
   sendsSteps: boolean;
   sendsCfg: boolean;
+  /** True when a LoRA list is inserted after the mapped model outputs. */
+  loadsLoras: boolean;
   sendsFrames: boolean;
   sendsSize: boolean;
   frameSummary: string;
@@ -271,6 +294,7 @@ export function noteFromGraph(graph: CustomGraph): CustomGraphNote {
     sendsSeed: graph.map.seed !== null,
     sendsSteps: graph.map.steps !== null,
     sendsCfg: graph.map.cfg !== null,
+    loadsLoras: graph.map.model.length > 0,
     sendsFrames: graph.map.frames !== null,
     sendsSize: graph.map.size !== null,
     frameSummary: graph.map.frames
@@ -298,6 +322,7 @@ export function noteFromFailure(id: `custom:${string}`, errors: string[]): Custo
     sendsSeed: false,
     sendsSteps: false,
     sendsCfg: false,
+    loadsLoras: false,
     sendsFrames: false,
     sendsSize: false,
     frameSummary: "",
@@ -337,6 +362,11 @@ export function formatCustomProviderNote(
   const parts = [
     `${opts.modelName} posts ${note.file}, polls history, and downloads the video from node ${note.outputNode}. ${note.title}. Star Dust sends ${sends.join(", ")}. ${note.frameSummary} Star Dust does not install custom nodes. Star Dust does not download weights. The licence for the weights is yours. ${opts.serverNote}`,
   ];
+  if (note.loadsLoras) {
+    parts.push(
+      "A LoRA list on the shot or the project is inserted after each mapped model output. An empty list leaves the graph as it is."
+    );
+  }
   if (opts.lowMemory) {
     parts.push(`The low-memory preset is on. ${note.lowMemory}`);
   } else if (!note.lowMemoryChanges) {
@@ -525,11 +555,14 @@ function readGraph(graph: unknown, errors: string[]): Map<string, GraphNode> | n
   return nodes;
 }
 
-function readMap(mapping: unknown, errors: string[]): { map: CustomGraphMap | null; bindings: ParsedBinding[] } {
+function readMap(
+  mapping: unknown,
+  errors: string[]
+): { map: CustomGraphMap | null; bindings: ParsedBinding[]; model: CustomModelAnchor[] } {
   const bindings: ParsedBinding[] = [];
   if (!isRecord(mapping)) {
     errors.push("The mapping must be a JSON object.");
-    return { map: null, bindings };
+    return { map: null, bindings, model: [] };
   }
   const unknown = Object.keys(mapping).filter((key) => !MAP_KEYS.includes(key as (typeof MAP_KEYS)[number]));
   for (const key of unknown) {
@@ -542,6 +575,7 @@ function readMap(mapping: unknown, errors: string[]): { map: CustomGraphMap | nu
   const seed = readOptionalBinding(mapping.seed, "seed", errors);
   const steps = readOptionalBinding(mapping.steps, "steps", errors);
   const cfg = readOptionalBinding(mapping.cfg, "cfg", errors);
+  const model = readModel(mapping.model, errors);
   const endImage = readOptionalBinding(mapping.endImage, "endImage", errors);
   const frames = readFrames(mapping.frames, errors);
   const size = readSize(mapping.size, errors);
@@ -566,12 +600,13 @@ function readMap(mapping: unknown, errors: string[]): { map: CustomGraphMap | nu
     seed === undefined ||
     steps === undefined ||
     cfg === undefined ||
+    !model.ok ||
     endImage === undefined ||
     !frames.ok ||
     !size.ok ||
     !output ||
     lowMemory === undefined;
-  if (shapeFailed) return { map: null, bindings };
+  if (shapeFailed) return { map: null, bindings, model: model.value };
   return {
     map: {
       name,
@@ -581,6 +616,7 @@ function readMap(mapping: unknown, errors: string[]): { map: CustomGraphMap | nu
       seed,
       steps,
       cfg,
+      model: model.value,
       frames: frames.value,
       size: size.value,
       endImage,
@@ -588,7 +624,60 @@ function readMap(mapping: unknown, errors: string[]): { map: CustomGraphMap | nu
       lowMemory,
     },
     bindings,
+    model: model.value,
   };
+}
+
+function checkModelNodes(nodes: Map<string, GraphNode>, anchors: readonly CustomModelAnchor[], errors: string[]) {
+  for (const anchor of anchors) {
+    if (!nodes.has(anchor.node)) {
+      errors.push(`model node "${anchor.node}" is not in the graph.`);
+    }
+  }
+}
+
+function readModel(value: unknown, errors: string[]): { ok: boolean; value: CustomModelAnchor[] } {
+  if (value === undefined) return { ok: true, value: [] };
+  if (!Array.isArray(value) || value.length === 0) {
+    errors.push('model must be a list of { "node": "<id>" }. Omit the field when LoRAs should not be inserted.');
+    return { ok: false, value: [] };
+  }
+  const anchors: CustomModelAnchor[] = [];
+  const seen = new Set<string>();
+  let ok = true;
+  for (let index = 0; index < value.length; index += 1) {
+    const label = value.length === 1 ? "model" : `model ${index + 1}`;
+    const entry = value[index];
+    if (!isRecord(entry)) {
+      errors.push(`${label} must be { "node": "<id>" }.`);
+      ok = false;
+      continue;
+    }
+    const before = errors.length;
+    pushUnknown(entry, MODEL_ENTRY_KEYS, label, errors);
+    const node = readId(entry.node, `${label} node`, errors);
+    let output = 0;
+    let outputOk = true;
+    if ("output" in entry && entry.output !== undefined) {
+      if (typeof entry.output !== "number" || !Number.isInteger(entry.output) || entry.output < 0 || entry.output > 31) {
+        errors.push(`${label} output must be a whole number from 0 to 31. Omit it to use 0.`);
+        outputOk = false;
+      } else {
+        output = entry.output;
+      }
+    }
+    if (errors.length > before) ok = false;
+    if (!node || !outputOk) continue;
+    const key = `${node}:${output}`;
+    if (seen.has(key)) {
+      errors.push(`${label} names node "${node}" output ${output}, which another model entry also names.`);
+      ok = false;
+      continue;
+    }
+    seen.add(key);
+    anchors.push({ node, output });
+  }
+  return { ok, value: anchors };
 }
 
 function pushBinding(bindings: ParsedBinding[], label: string, value: InputBinding | null | undefined) {

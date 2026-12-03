@@ -4,7 +4,7 @@
  * A shot list replaces the project list. It is not added to it.
  */
 
-import { ComfyWorkflowId, LoraRef, isComfyWorkflowId } from "./types";
+import { ComfyWorkflowId, LoraRef, isComfyWorkflowId, isCustomGraphId } from "./types";
 
 export const MAX_LORAS = 4;
 export const LORA_STRENGTH_MIN = -2;
@@ -19,10 +19,34 @@ export function shippedGraphAppliesLoras(id: ComfyWorkflowId): boolean {
   return APPLIES_LORAS.has(id);
 }
 
-/** Custom graphs are left alone. SVD uses ImageOnlyCheckpointLoader, so it is left alone too. */
+/**
+ * Shipped graphs only. A custom id is not decided here.
+ * SVD uses ImageOnlyCheckpointLoader, so it is left alone.
+ * A custom graph loads LoRAs only when its mapping names a model output.
+ */
 export function shouldInjectLoras(workflowId: string): boolean {
   return isComfyWorkflowId(workflowId) && shippedGraphAppliesLoras(workflowId);
 }
+
+/**
+ * True when this render will insert LoRAs.
+ * Pass the custom mapping's model list. An empty list, or a missing one, does not.
+ */
+export function workflowLoadsLoras(
+  workflowId: string,
+  customModel?: readonly { node: string }[] | null
+): boolean {
+  if (isComfyWorkflowId(workflowId)) return shippedGraphAppliesLoras(workflowId);
+  if (isCustomGraphId(workflowId)) return Boolean(customModel && customModel.length > 0);
+  return false;
+}
+
+/**
+ * Job note when a custom graph has a LoRA list and the mapping names no model output.
+ * The graph is left as it is.
+ */
+export const CUSTOM_LORA_NOT_APPLIED =
+  "LoRAs were not applied. This custom graph's mapping does not name a diffusion model.";
 
 export type LoraParse = { ok: true; loras: LoraRef[] } | { ok: false; error: string };
 
