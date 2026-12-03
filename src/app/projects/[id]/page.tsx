@@ -1682,7 +1682,7 @@ export default function ProjectStudioPage() {
           <LoraEditor
             loras={project.loras}
             missingNames={missingLoraNames(comfyCheck)}
-            inactiveNote={loraInactiveNote(projectChoice.workflow)}
+            inactiveNote={loraInactiveNote(projectChoice.workflow, settings.customWorkflows ?? [])}
             hint="Files go in ComfyUI/models/loras. The name is the file name ComfyUI lists. A shot list replaces this one. A speed LoRA is typically used with fewer steps and CFG 1, per its model card. Set Steps and CFG on the project."
             onChange={(next) => {
               if (next) void saveProjectPatch({ loras: next });
@@ -2500,7 +2500,10 @@ export default function ProjectStudioPage() {
                         inherited={shot.loras == null}
                         projectLoras={project.loras}
                         missingNames={missingLoraNames(comfyCheck)}
-                        inactiveNote={loraInactiveNote(resolveComfyChoice({ settings, project, shot }).workflow)}
+                        inactiveNote={loraInactiveNote(
+                          resolveComfyChoice({ settings, project, shot }).workflow,
+                          settings?.customWorkflows ?? []
+                        )}
                         onChange={(next) => void saveShotPatch(shot.id, { loras: next })}
                       />
                     )}
@@ -3318,12 +3321,12 @@ function missingLoraNames(report: ComfyServerCheck | null): string[] {
   return (report?.loraIssues ?? []).map((issue) => issue.filename).filter((name): name is string => Boolean(name));
 }
 
-function loraInactiveNote(workflow: string): string | undefined {
-  if (!shouldInjectLoras(workflow)) {
-    if (workflow === "svd") {
-      return "The SVD graph uses ImageOnlyCheckpointLoader, so this list is not loaded.";
-    }
-    return "A custom graph is not changed. This list is not loaded.";
+function loraInactiveNote(workflow: string, cards: readonly CustomGraphCard[]): string | undefined {
+  if (shouldInjectLoras(workflow)) return undefined;
+  if (workflow === "svd") {
+    return "The SVD graph uses ImageOnlyCheckpointLoader, so this list is not loaded.";
   }
-  return undefined;
+  const card = cards.find((item) => item.id === workflow);
+  if (card?.ok && card.loadsLoras) return undefined;
+  return "A custom graph is not changed. This list is not loaded.";
 }

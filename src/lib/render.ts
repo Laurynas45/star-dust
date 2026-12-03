@@ -5,7 +5,7 @@ import { chainProviderNote, planChain, previousShot } from "./continuity";
 import { creditEstimate, deductCredits } from "./credits";
 import { buildEstimate, estimateRenderAll, quoteRun, shotBill, withCredits } from "./cost";
 import { clipKeyForSeed, effectiveSeed, freshSeed, upstreamCutKey } from "./input-key";
-import { effectiveLoras, shouldInjectLoras } from "./loras";
+import { CUSTOM_LORA_NOT_APPLIED, effectiveLoras, shouldInjectLoras } from "./loras";
 import { effectiveSampler } from "./sampler";
 import { planSampler } from "./sampler-run";
 import {
@@ -19,7 +19,7 @@ import {
   modelNameFor,
 } from "./provider-info";
 import { customEndMissingMessage } from "./custom-workflow";
-import { describeCustomGraph } from "./custom-workflow-files";
+import { customGraphLoadsLoras, describeCustomGraph } from "./custom-workflow-files";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "./safety";
 import {
   clearApproval,
@@ -42,7 +42,6 @@ import {
   CreditEstimate,
   ComfyGraphId,
   LoraRef,
-  isComfyWorkflowId,
   isCustomGraphId,
   Job,
   HuntSeedCount,
@@ -238,7 +237,7 @@ function gateOf(shots: Shot[]): ComfyQueueGate {
     const project = getProject(shot.projectId);
     const id = resolveComfyChoice({ settings, project, shot }).workflow;
     if (!ids.includes(id)) ids.push(id);
-    if (!project || !shouldInjectLoras(id)) continue;
+    if (!project || !workflowLoadsLoras(id)) continue;
     for (const lora of effectiveLoras(project, shot)) {
       if (seenLoras.has(lora.name)) continue;
       seenLoras.add(lora.name);
@@ -256,7 +255,7 @@ export function lorasForProjectCheck(projectId: string): LoraRef[] {
   const shots = listShots(projectId);
   if (shots.length === 0) {
     const id = resolveComfyChoice({ settings, project }).workflow;
-    if (!isComfyWorkflowId(id) || !shouldInjectLoras(id)) return [];
+    if (!workflowLoadsLoras(id)) return [];
     return project.loras.map((lora) => ({ ...lora }));
   }
   return gateOf(shots).loras;
@@ -371,6 +370,11 @@ export function comfyWorkflowsBeforeRetry(job: Job): ComfyGraphId[] {
   return comfyGateBeforeRetry(job).workflows;
 }
 
+function workflowLoadsLoras(id: string): boolean {
+  if (shouldInjectLoras(id)) return true;
+  return customGraphLoadsLoras(id);
+}
+
 function samplerNoteFor(provider: ProviderId, shot: Shot | undefined, workflow: ComfyGraphId | null): string {
   if (!shot) return "";
   const project = getProject(shot.projectId);
@@ -378,9 +382,24 @@ function samplerNoteFor(provider: ProviderId, shot: Shot | undefined, workflow: 
   return planSampler(provider, provider === "comfyui" ? workflow : null, effectiveSampler(project, shot)).notes.join(" ");
 }
 
-function withSamplerNote(providerNote: string, samplerNote: string, chainNote: string): string {
-  const base = samplerNote ? `${providerNote} ${samplerNote}` : providerNote;
-  return chainNote ? `${base} ${chainNote}` : base;
+/**
+ * Set only when this custom graph will leave a non-empty LoRA list off the graph.
+ * An empty list, a shipped graph, and a mapping that names a model add nothing.
+ */
+function loraNoteFor(provider: ProviderId, shot: Shot | undefined, workflow: ComfyGraphId | null): string {
+  if (provider !== "comfyui" || !shot || !workflow) return "";
+  const project = getProject(shot.projectId);
+  if (!project) return "";
+  if (effectiveLoras(project, shot).length === 0) return "";
+  if (shouldInjectLoras(workflow)) return "";
+  if (!isCustomGraphId(workflow)) return "";
+  const note = describeCustomGraph(workflow);
+  if (!note.ok || note.loadsLoras) return "";
+  return CUSTOM_LORA_NOT_APPLIED;
+}
+
+function withJobNotes(providerNote: string, samplerNote: string, loraNote: string, chainNote: string): string {
+  return [providerNote, samplerNote, loraNote, chainNote].filter((part) => part.length > 0).join(" ");
 }
 
 function modelForShot(shot: Shot, provider: ProviderId, settings: AppSettings): string {
@@ -408,11 +427,15 @@ function queueJob(
     hasEndImage: Boolean(shot.endImagePath),
     comfy: provider === "comfyui" ? notedComfy(comfyForShot(shot, settings)) : undefined,
   });
-  const samplerNote = samplerNoteFor(provider, shot, provider === "comfyui" ? comfyForShot(shot, settings).workflow : null);
-  const baseNote = samplerNote ? `${described.providerNote} ${samplerNote}` : described.providerNote;
-  const providerNote = chain
-    ? `${baseNote} ${chainProviderNote(chain.awaitPreviousFrame, shot.chainFrameBack)}`
-    : baseNote;
+  const workflow = provider === "comfyui" ? comfyForShot(shot, settings).workflow : null;
+  const samplerNote = samplerNoteFor(provider, shot, workflow);
+  const loraNote = loraNoteFor(provider, shot, workflow);
+  const providerNote = withJobNotes(
+    described.providerNote,
+    samplerNote,
+    loraNote,
+    chain ? chainProviderNote(chain.awaitPreviousFrame, shot.chainFrameBack) : ""
+  );
   return createJob({
     projectId: shot.projectId,
     shotId: shot.id,
@@ -985,9 +1008,10 @@ export function retryFromJob(
     characterSheetPath:
       source.characterSheetPath ?? getProject(source.projectId)?.characterSheetPath,
     characterNote: described.characterNote,
-    providerNote: withSamplerNote(
+    providerNote: withJobNotes(
       described.providerNote,
       samplerNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
+      loraNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       chainPlan && chainPlan.ok ? chainProviderNote(chainPlan.awaitPreviousFrame, shotForChain?.chainFrameBack ?? 0) : ""
     ),
     modelName: described.modelName,

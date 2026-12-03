@@ -5,7 +5,8 @@
         "model_name": [["vimoo_v1_lite_bf16.safetensors"], {}],
         "dtype": [["bf16", "fp16", "fp32", "auto"], {}]
       }
-    }
+    },
+    "output": ["MODEL"]
   },
   "VimooPerformanceOptions": {
     "input": {

@@ -21,6 +21,7 @@
     "maxHeight": 480,
     "snap": 32
   },
+  "model": [{ "node": "1" }],
   "output": { "node": "11" },
   "lowMemory": { "maxFrames": 17 }
 }
