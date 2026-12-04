@@ -1,0 +1,23 @@
+{
+  "name": "pi-H3 1.5 4-step image-to-video (example)",
+  "startImage": { "node": "21", "input": "image" },
+  "prompt": { "node": "6", "input": "prompt" },
+  "seed": { "node": "10", "input": "noise_seed" },
+  "frames": {
+    "node": "6",
+    "input": "length",
+    "fps": 24,
+    "rule": "17n+5",
+    "min": 5,
+    "max": 124
+  },
+  "size": {
+    "width": { "node": "6", "input": "width" },
+    "height": { "node": "6", "input": "height" },
+    "maxWidth": 1344,
+    "maxHeight": 768,
+    "snap": 32
+  },
+  "model": [{ "node": "1" }],
+  "output": { "node": "15" }
+}
