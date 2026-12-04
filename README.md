@@ -144,6 +144,8 @@ The template lists those four files at about 19.53 GB, 14.61 GB, 2.62 GB, and 57
 
 The MiniMax H3 weights use the [MiniMax H3 Community License Agreement](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE), not MIT. That agreement has conditions you must read before commercial use. The grant is limited to the Applicable Territory. The European Union, the United Kingdom, the Republic of Korea, and the United States are excluded unless MiniMax grants a separate license. Commercial products and services that generate more than 20 million US dollars in yearly revenue need prior written authorization from MiniMax. The agreement's additional note says the Qwen3-VL-32B encoder is Apache 2.0. Star Dust ships only the graph JSON. That JSON stays under this project's MIT license.
 
+A 4-step draft for these same FL2VA weights is [pi-H3 1.5 4-step image-to-video](#pi-h3-15-4-step-image-to-video). It needs the ComfyUI-piFlow custom nodes. Use it to iterate on a shot, then render that shot on this graph.
+
 A pinned character sheet is sent only when the call has a reference-image input. Mock, the shipped ComfyUI workflows, and the default fal and Replicate calls do not. The face will not match the sheet.
 
 ## Shot list
@@ -410,6 +412,61 @@ The template also has `VAEDecodeTiled`, bypassed, with its image output not conn
 Tencent's README states a minimum of 14 GB of GPU memory with model offloading enabled, and says that figure was measured with offloading on. The ComfyUI tutorial describes this model on a 24 GB GPU. The template note says to set `weight_dtype` to `fp8_e4n3fn` on an out-of-memory error. `UNETLoader` lists `fp8_e4m3fn`. This graph leaves `weight_dtype` at `default`. Star Dust did not measure VRAM. This is guidance, not a benchmark. The mapping sets no low-memory cap, so the low-memory preset does not change the frame count or the size, and it does not unload the weights.
 
 The weights are under the Tencent Hunyuan Community License Agreement, for Tencent HunyuanVideo 1.5, release date November 21, 2025. That is not the MIT license and not the Apache License. The agreement opens with: "THIS LICENSE AGREEMENT DOES NOT APPLY IN THE EUROPEAN UNION, UNITED KINGDOM AND SOUTH KOREA AND IS EXPRESSLY LIMITED TO THE TERRITORY, AS DEFINED BELOW." Territory means the worldwide territory, excluding the European Union, the United Kingdom, and South Korea. Section 5(c) says you must not use, reproduce, modify, distribute, or display the Tencent Hunyuan Works, or their Output or results, outside that Territory, and that any such use is unlicensed and unauthorized. Star Dust ships no weights.
+
+### pi-H3 1.5 4-step image-to-video
+
+`examples/workflows/pi-h3-1.5-4step-i2v.api.json` and `examples/workflows/pi-h3-1.5-4step-i2v.map.json` are an API copy of [workflows/pi-H3-1_5.json](https://github.com/Lakonik/ComfyUI-piFlow/blob/f259c78d494b16536626617104383ec0d88c0960/workflows/pi-H3-1_5.json) from [ComfyUI-piFlow](https://github.com/Lakonik/ComfyUI-piFlow) commit `f259c78d494b16536626617104383ec0d88c0960` (v1.4.3, 2 Dec 2026). That file is the pi-H3 1.5 workflow without DWD. It decodes the video with the VAE. Copy both files into `data/workflows/` and pick `custom:pi-h3-1.5-4step-i2v`.
+
+This is a 4-step draft for MiniMax H3 image-to-video. The shipped MiniMax H3 graph above stays the full render, at 20 steps. Use this copy to iterate on a shot, then render that shot on the shipped graph. The custom nodes are [ComfyUI-piFlow](https://github.com/Lakonik/ComfyUI-piFlow): `pi-Flow Scheduler` and `Load LakonLab Adapter`. The rest are ComfyUI core: `UNETLoader`, `CLIPLoader` with type `minimax`, two `VAELoader` nodes, `LoadImage`, `MiniMaxH3ImageToVideo`, `MiniMaxH3SigmaShift`, `BlockSparseAttention` (display name Model Sparse Attention), `KSamplerSelect` (`euler`), `BasicGuider`, `RandomNoise`, `SamplerCustomAdvanced`, `VAEDecode`, `VAEDecodeAudio`, `CreateVideo`, and `SaveVideo`. Star Dust does not install custom nodes and does not download weights.
+
+The source file's `pi-H3 Adapter (2 or 4 steps)` subgraph loads both adapters and switches with the expression `a > 2`. This copy fixes that switch at 4. `Load LakonLab Adapter` loads `pi_h3_1_5_4step_adapter.safetensors` at strength 1. `pi-Flow Scheduler` `steps` is 4, `min_raw_t` is 0, `max_raw_t` is 1.0, and `final_step_size_scale` is 0.5. The [pi-H3 1.5 docs](https://github.com/Lakonik/ComfyUI-piFlow/blob/f259c78d494b16536626617104383ec0d88c0960/docs/piH3.md) set those two scheduler values for both 2 and 4 steps. The mapping does not name steps or CFG. A step count or CFG set on the project or the shot is left off the graph, and the job note says so. `BasicGuider` has no CFG input. The 2-step adapter file is not in this graph.
+
+ComfyUI-piFlow's README requires ComfyUI 0.45.0 or later, and says to uninstall any non-official pi-H3, AsymFlow, or pi-Flow extension before installing this one. From the ComfyUI `custom_nodes` directory:
+
+```bash
+git clone https://github.com/Lakonik/ComfyUI-piFlow
+```
+
+Restart ComfyUI after that.
+
+The non-DWD 4-step adapter is the fp16 file the docs say to save as `models/loras/pi_h3_1_5_4step_adapter.safetensors`. The base files are the same four the shipped MiniMax H3 graph loads, from [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3). The docs also list INT8 DWD adapters. This graph does not load those. It decodes video with `VAEDecode` and the video VAE, and audio with `VAEDecodeAudio`.
+
+```bash
+hf download Lakonik/pi-H3 \
+  pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors \
+  --local-dir models
+mkdir -p models/loras
+mv models/pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors \
+  models/loras/pi_h3_1_5_4step_adapter.safetensors
+```
+
+```
+ComfyUI/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+ComfyUI/models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
+ComfyUI/models/vae/minimax_h3_video_vae_int8_convrot.safetensors
+ComfyUI/models/vae/minimax_h3_audio_vae_fp32.safetensors
+ComfyUI/models/loras/pi_h3_1_5_4step_adapter.safetensors
+```
+
+Only the FL2VA trunk is supported. The [ComfyUI Wiki note](https://comfyui-wiki.com/en/news/2026-12-02-pi-h3-1-5) says there is still no Ref2VA adapter, so reference-image conditioning is not available.
+
+```bash
+npm run comfy:check -- --url http://127.0.0.1:8188 --workflow custom:pi-h3-1.5-4step-i2v
+```
+
+The check names a piFlow node class that `/object_info` does not list, and says to clone ComfyUI-piFlow into `ComfyUI/custom_nodes/ComfyUI-piFlow`. A missing core node, such as `BlockSparseAttention` or `MiniMaxH3ImageToVideo`, still says to update ComfyUI. The check names a weight filename the loader's list does not include, including `pi_h3_1_5_4step_adapter.safetensors` in `models/loras`. The check does not install the nodes and does not download the files.
+
+The source file leaves the first-frame and last-frame `LoadImage` nodes bypassed, and the `ImageScale` nodes with them. This copy enables the first frame, because a Star Dust shot has a start still. `last_frame` stays unconnected. The node treats that input as optional and stretches the first frame to the canvas. The mapping's `endImage` field, when set, requires an end still on every shot, and a shot without one does not start. This draft leaves `endImage` out, so a shot that the shipped MiniMax H3 graph can run can run here too. The source `ResolutionSelector` is 16:9 at 0.97 megapixels, multiple 32, which is 1344×768. This copy writes width and height on `MiniMaxH3ImageToVideo` and leaves the selector and `ImageScale` out. The mapping fits the still inside 1344×768 and snaps the sides to 32. A still that is already smaller is not enlarged.
+
+The source Duration subgraph is `max(5, round(seconds * 24))`, then snapped up onto the 17k+5 grid. The mapping does that on `length`, at 24 fps, rule `17n+5`, at least 5 frames, capped at 124. 124 frames is about five seconds, the length the source workflow saves as its default, and the cap on the shipped MiniMax H3 graph. The `MiniMaxH3ImageToVideo` tooltip says the trained range is about 124–362 frames and that longer is untested. `fps` on `CreateVideo` stays 24. The mapping's `fps` only turns shot seconds into a frame count. One second becomes 39 frames. Five seconds become 124. A longer shot stays at 124.
+
+The mapping writes the start image on `LoadImage`. It writes the prompt on `MiniMaxH3ImageToVideo` `prompt`. The export keeps the workflow's example prompt, in the detailed MiniMax H3 format (`integrated_multimodal_description`, `overall_soundscape`, `non_diegetic_music`). Star Dust replaces it with the shot prompt. The pi-H3 1.5 docs say 1.5 punishes short or loosely formatted prompts, and that detailed prompts in the official MiniMax H3 format give the best results. Write the shot prompt in that form. It writes the seed on `RandomNoise` `noise_seed`. The export's seed is 42. It names `UNETLoader` node `1`. A LoRA list is inserted after that MODEL output, and `Load LakonLab Adapter` then reads the chain. The source file's optional `LoraLoaderModelOnly` is bypassed and is not in this copy. The adapter filename in the export stays. Star Dust ships no LoRA file.
+
+`BlockSparseAttention` stays as the source file saves it: `sol-attn`, tau 1, start 0, end 1, dense blocks `0, 1`, `min_tokens` 12288, `extra_tokens` 0, sink conditioning `exact_kv_and_rows`. The docs say ComfyUI's built-in Sol-Attn runs in INT8 and visibly degrades pi-H3 videos, and that bypassing the node uses dense attention. This copy keeps the node. The Spark-Attn and Kijai Sol-Attn workflows in that repo are separate files. This copy does not use them. `MiniMaxH3SigmaShift` stays at video shift 12 and audio shift 3. `KSamplerSelect` stays `euler`, the sampler the source file saves. `CreateVideo` stays at the source widgets: fps 24, bit depth `auto`, color space `sRGB`, chroma subsampling `auto`, codec `none`. `SaveVideo` stays `video/pi-H3`, format `auto`, codec `auto`.
+
+The [pi-H3 1.5 docs](https://github.com/Lakonik/ComfyUI-piFlow/blob/f259c78d494b16536626617104383ec0d88c0960/docs/piH3.md) time the DWD workflows at 2 steps, INT8 ConvRot, on an unlocked RTX 3090 with CUDA 13, models loaded and the prompt encoded. For ComfyUI's built-in Sol-Attn those times are 14.3 s, 36.7 s, and 74.0 s at 864×480 for 5 s, 10 s, and 15 s, and 35.9 s, 87.2 s, and 164.6 s at 1344×768. That page calls the DWD workflows the fastest path and does not publish a separate time for this non-DWD 4-step file. It does not state a VRAM figure. Star Dust did not measure VRAM or speed. The mapping sets no low-memory cap, so the low-memory preset does not change the frame count or the size, and it does not unload the weights.
+
+[Lakonik/pi-H3](https://huggingface.co/Lakonik/pi-H3) states: "The pi-H3 adapters are Model Derivatives of MiniMax H3 and are distributed under the MiniMax H3 Community License Agreement." The MiniMax H3 weights are under that same [MiniMax H3 Community License Agreement](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE), not MIT. The agreement's license date is August 2, 2026. The grant is limited to the Applicable Territory. The European Union, the United Kingdom, the Republic of Korea, and the United States are excluded unless MiniMax grants a separate license. Commercial products and services that generate more than 20 million US dollars in yearly revenue need prior written authorization from MiniMax. The agreement's additional note says the Qwen3-VL-32B encoder is Apache 2.0. ComfyUI-piFlow's README states: "This code repository is licensed under the Apache-2.0 License. Models used in the workflows are subject to their own respective licenses." Star Dust ships no weights. The graph JSON stays under this project's MIT license.
 
 A bad mapping is refused in full. A wrong node id, a missing input, a wired input, and a bad length rule are all reported together. Star Dust does not run part of a broken mapping. An input that is already connected to another node is an error, because Star Dust writes a value and does not rewire the graph.
 

@@ -1052,7 +1052,27 @@ export const COMFY_CHECK_WORKFLOW_FLAGS = [
   "minimax-h3-i2v",
 ] as const;
 
+/**
+ * Custom node packs a missing class comes from.
+ * Core nodes stay on the Update ComfyUI line. These packs are not part of ComfyUI.
+ */
+const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
+  "pi-Flow Scheduler": {
+    pack: "ComfyUI-piFlow",
+    hint: "Clone https://github.com/Lakonik/ComfyUI-piFlow into ComfyUI/custom_nodes/ComfyUI-piFlow and restart ComfyUI. ComfyUI-piFlow requires ComfyUI 0.45.0 or later.",
+  },
+  "Load LakonLab Adapter": {
+    pack: "ComfyUI-piFlow",
+    hint: "Clone https://github.com/Lakonik/ComfyUI-piFlow into ComfyUI/custom_nodes/ComfyUI-piFlow and restart ComfyUI. ComfyUI-piFlow requires ComfyUI 0.45.0 or later.",
+  },
+};
+
 function missingNodeStep(classType: string, custom: boolean): string {
+  const pack = CUSTOM_NODE_PACKS[classType];
+  if (pack) {
+    const which = custom ? "This custom graph uses this node" : "The shipped graph uses this node";
+    return `Missing node ${classType}. ${which} from ${pack.pack}, and this server's /object_info list does not include it. ${pack.hint} Star Dust does not install nodes.`;
+  }
   const which = custom ? "This custom graph uses this node" : "The shipped graph uses this node";
   return `Missing node ${classType}. Update ComfyUI. ${which}, and this server's /object_info list does not include it. A node ComfyUI removed or renamed, such as an older Wan Block Swap node, shows up this way. Star Dust does not install nodes.`;
 }
@@ -1083,6 +1103,8 @@ function folderForLiteral(classType: string, input: string): string | null {
   // --lora still checks only LoraLoaderModelOnly. The Vimoo distilled adapter is
   // already named in the export, so the check treats that one filename as a model file.
   if (input === "lora_name" && classType === "VimooDistilledLoRALoader") return LORA_FOLDER;
+  // ComfyUI-piFlow lists LakonLab adapters from the LoRA folder. The input is adapter_name.
+  if (input === "adapter_name" && classType === "Load LakonLab Adapter") return LORA_FOLDER;
   return null;
 }
 

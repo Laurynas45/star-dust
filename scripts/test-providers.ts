@@ -4928,6 +4928,304 @@ async function checkHunyuan15Example() {
   }
 }
 
+async function checkPiH3Example() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "pi-h3-1.5-4step-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "pi-h3-1.5-4step-i2v.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the pi-H3 1.5 example is an API export");
+  assert(Object.keys(graph).length === 18, `pi-H3 1.5 example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "UNETLoader",
+    "CLIPLoader",
+    "VAELoader",
+    "LoadImage",
+    "Load LakonLab Adapter",
+    "MiniMaxH3SigmaShift",
+    "BlockSparseAttention",
+    "MiniMaxH3ImageToVideo",
+    "KSamplerSelect",
+    "pi-Flow Scheduler",
+    "BasicGuider",
+    "RandomNoise",
+    "SamplerCustomAdvanced",
+    "VAEDecode",
+    "VAEDecodeAudio",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `pi-H3 1.5 example includes ${name}`);
+  }
+  assert(classes.size === 17, `pi-H3 1.5 example class count ${classes.size}`);
+  assert(
+    !classes.has("ImageScale") &&
+      !classes.has("ResolutionSelector") &&
+      !classes.has("LoraLoaderModelOnly") &&
+      !classes.has("DWD Decode") &&
+      !classes.has("ComfySwitchNode"),
+    "the example leaves out the bypassed resize, the optional LoRA, and the 2-step switch"
+  );
+  assert(graph["3"]?.inputs?.type === "minimax" && graph["3"]?.inputs?.device === "default", "CLIPLoader type is minimax");
+  assert(graph["1"]?.inputs?.unet_name === "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "the diffusion file is the FL2VA int8 trunk");
+  assert(graph["39"]?.class_type === "Load LakonLab Adapter", "node 39 is the 4-step adapter loader");
+  assert(graph["39"]?.inputs?.adapter_name === "pi_h3_1_5_4step_adapter.safetensors", "the adapter is the non-DWD 4-step file");
+  assert(graph["39"]?.inputs?.adapter_strength === 1 && graph["39"]?.inputs?.model?.[0] === "1", "the adapter reads the diffusion loader at strength 1");
+  assert(graph["19"]?.inputs?.model?.[0] === "39" && graph["19"]?.inputs?.shift_video === 12 && graph["19"]?.inputs?.shift_audio === 3, "sigma shift follows the adapter");
+  assert(graph["20"]?.inputs?.model?.[0] === "19" && graph["20"]?.inputs?.selection === "sol-attn", "sparse attention follows the shift");
+  assert(graph["20"]?.inputs?.["selection.tau"] === 1 && graph["20"]?.inputs?.extra_tokens === 0, "tau is 1 and extra tokens are 0");
+  assert(graph["20"]?.inputs?.dense_blocks === "0, 1" && graph["20"]?.inputs?.sink_conditioning === "exact_kv_and_rows", "dense blocks and sink conditioning stay as saved");
+  assert(graph["8"]?.inputs?.steps === 4 && graph["8"]?.inputs?.max_raw_t === 1 && graph["8"]?.inputs?.final_step_size_scale === 0.5, "the scheduler is the 1.5 4-step preset");
+  assert(graph["8"]?.inputs?.min_raw_t === 0 && graph["8"]?.inputs?.model?.[0] === "20", "the scheduler reads the sparse model");
+  assert(graph["7"]?.inputs?.sampler_name === "euler", "the sampler is euler");
+  assert(graph["6"]?.inputs?.width === 1344 && graph["6"]?.inputs?.height === 768 && graph["6"]?.inputs?.length === 124, "the export is 1344x768 and 124 frames");
+  assert(graph["6"]?.inputs?.first_frame?.[0] === "21" && !Object.prototype.hasOwnProperty.call(graph["6"]?.inputs ?? {}, "last_frame"), "the first frame is connected and the last frame is not");
+  assert(typeof graph["6"]?.inputs?.prompt === "string" && String(graph["6"]?.inputs?.prompt).includes("integrated_multimodal_description"), "the prompt is the workflow's MiniMax H3 example");
+  assert(graph["10"]?.inputs?.noise_seed === 42, "the export seed is 42");
+  assert(graph["14"]?.inputs?.fps === 24 && graph["14"]?.inputs?.codec === "none", "CreateVideo fps is 24 and the codec widget is none");
+  assert(graph["15"]?.inputs?.filename_prefix === "video/pi-H3" && graph["15"]?.inputs?.format === "auto", "SaveVideo keeps the source prefix and format");
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `pi-H3 1.5 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "1" && valid.map.model[0]?.output === 0,
+    "pi-H3 1.5 names UNETLoader node 1"
+  );
+  assert(graph["1"]?.class_type === "UNETLoader", "pi-H3 1.5 node 1 is UNETLoader");
+  assert(valid.map.seed !== null && valid.map.steps === null && valid.map.cfg === null, "seed is named, and steps and CFG stay unnamed");
+  assert(valid.map.negativePrompt === null && valid.map.endImage === null && valid.map.lowMemory === null, "no negative, no required end still, and no low-memory cap");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "17n+5", "frames use 24 fps and 17n+5");
+  assert(valid.map.frames?.min === 5 && valid.map.frames.max === 124, "frame bounds are the node minimum and the five second cap");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 39, "one second becomes 39 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 107, "four seconds become 107 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.frames!.max) === 124, "five seconds become 124 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 124, "a longer shot stays at 124 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(!low.changes && /does nothing/.test(low.text), "low memory does nothing for this mapping");
+  const promptBefore = graph["6"]?.inputs?.prompt;
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "integrated_multimodal_description: A lantern over the water.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["21"]?.inputs?.image === "harbor.png", "pi-H3 injection writes the start image");
+  assert(injected["6"]?.inputs?.prompt === "integrated_multimodal_description: A lantern over the water.", "pi-H3 injection writes the prompt");
+  assert(injected["6"]?.inputs?.prompt !== promptBefore, "the workflow prompt is replaced");
+  assert(injected["6"]?.inputs?.first_frame?.[0] === "21", "the first frame stays connected");
+  assert(!Object.prototype.hasOwnProperty.call(injected["6"]?.inputs ?? {}, "last_frame"), "injection does not add a last frame");
+  assert(injected["10"]?.inputs?.noise_seed === 4242, "pi-H3 injection writes the seed");
+  assert(injected["6"]?.inputs?.length === 107, "four seconds write 107 frames");
+  assert(injected["6"]?.inputs?.width === 1344 && injected["6"]?.inputs?.height === 768, "1920x1080 fits in 1344x768");
+  assert(injected["8"]?.inputs?.steps === 4 && injected["8"]?.inputs?.max_raw_t === 1, "injection does not rewrite the scheduler");
+  assert(injected["39"]?.inputs?.adapter_name === "pi_h3_1_5_4step_adapter.safetensors", "injection does not rewrite the adapter");
+  assert(injected["1"]?.inputs?.unet_name === "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "injection does not rewrite the checkpoint");
+  assert(injected["14"]?.inputs?.fps === 24, "CreateVideo fps stays 24");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 640,
+    height: 480,
+    lowMemory: true,
+  });
+  assert(small["6"]?.inputs?.width === 640 && small["6"]?.inputs?.height === 480, "a still inside the box is not enlarged");
+  assert(small["6"]?.inputs?.length === 107, "low memory does not change the frame count");
+  const snapped = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1000,
+    height: 600,
+    lowMemory: false,
+  });
+  assert(snapped["6"]?.inputs?.width === 992 && snapped["6"]?.inputs?.height === 608, "sides snap to 32");
+  const skipped = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 20, cfg: 1 });
+  assert(skipped.workflow === valid.nodes, "unnamed steps and CFG are not written");
+  assert(skipped.applied.steps == null && skipped.applied.cfg == null, "the sampler result records that nothing was written");
+  assert(skipped.workflow["8"]?.inputs?.steps === 4, "the scheduler stays at 4 steps");
+  assert(
+    skipped.notes.some((note) => /Steps 20/.test(note) && /steps input/.test(note)) &&
+      skipped.notes.some((note) => /CFG 1/.test(note) && /cfg input/.test(note)),
+    "the job note names the unused step count and CFG"
+  );
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-pi-h3-15.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, unknown>;
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "pi_h3_1_5_4step_adapter.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("minimax_h3_fl2va"))?.folder === "models/diffusion_models", "the trunk is a diffusion file");
+  assert(slots.find((slot) => slot.filename.startsWith("qwen3vl"))?.folder === "models/text_encoders", "the text encoder is a text-encoder file");
+  assert(slots.find((slot) => slot.filename.includes("video_vae"))?.folder === "models/vae", "the video VAE is a VAE file");
+  assert(slots.find((slot) => slot.filename.includes("audio_vae"))?.folder === "models/vae", "the audio VAE is a VAE file");
+  assert(slots.find((slot) => slot.input === "adapter_name")?.folder === "models/loras", "the adapter is a LoRA-folder file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
+  assert(
+    ready.ok,
+    `pi-H3 1.5 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+  const wrongType = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  wrongType.CLIPLoader.input.required.type = [["wan"], {}];
+  const badType = readiness.checkComfyReadiness(graph, wrongType, slots, { source: "custom" });
+  const typeText = badType.inputBlocks.map((issue) => issue.nextStep).join("\n");
+  assert(!badType.ok && badType.blocksQueue, "a CLIPLoader type list without minimax blocks the queue");
+  assert(typeText.includes("minimax") && typeText.includes("type"), `the type failure names minimax\n${typeText}`);
+
+  const absent = structuredClone(objectInfo);
+  for (const key of ["pi-Flow Scheduler", "Load LakonLab Adapter", "BlockSparseAttention"]) {
+    delete absent[key];
+  }
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing pi-H3 nodes block the queue");
+  const schedulerIssue = missingNodes.missingNodes.find((issue) => issue.classType === "pi-Flow Scheduler");
+  const adapterIssue = missingNodes.missingNodes.find((issue) => issue.classType === "Load LakonLab Adapter");
+  const sparseIssue = missingNodes.missingNodes.find((issue) => issue.classType === "BlockSparseAttention");
+  for (const issue of [schedulerIssue, adapterIssue]) {
+    const text = issue?.nextStep ?? "";
+    assert(/ComfyUI-piFlow/.test(text) && /custom_nodes\/ComfyUI-piFlow/.test(text), `the install hint names the pack\n${text}`);
+    assert(/0\.45\.0/.test(text) && /custom graph/.test(text), `the install hint names the ComfyUI version\n${text}`);
+    assert(/does not install nodes/.test(text), "the install hint does not offer to install the nodes");
+    assert(!/Update ComfyUI/.test(text), "a piFlow node is not described as a core ComfyUI update");
+  }
+  assert(/Update ComfyUI/.test(sparseIssue?.nextStep ?? "") && !/ComfyUI-piFlow/.test(sparseIssue?.nextStep ?? ""), "a missing core node still says to update ComfyUI");
+  assert(!/VAEDecode/.test(missingNodes.missingNodes.map((issue) => issue.classType).join(" ")), "core nodes that the fixture still lists are not missing");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.CLIPLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  bareFiles["Load LakonLab Adapter"].input.required.adapter_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  for (const filename of [
+    "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "pi_h3_1_5_4step_adapter.safetensors",
+  ]) {
+    assert(fileText.includes(filename), `missing-file text names ${filename}`);
+  }
+  assert(
+    fileText.includes("models/diffusion_models") &&
+      fileText.includes("models/text_encoders") &&
+      fileText.includes("models/vae") &&
+      fileText.includes("models/loras"),
+    "the file note names the four folders"
+  );
+  assert(/does not download weights/.test(fileText), "the file note does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:pi-h3-1.5-4step-i2v", missingFiles, {
+    title: "pi-H3 1.5 4-step image-to-video (example)",
+    file: "data/workflows/pi-h3-1.5-4step-i2v.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && /MISSING/.test(fileTable), "the check table fails the missing weights");
+  assert(fileTable.includes("pi_h3_1_5_4step_adapter.safetensors") && !fileTable.includes("DWD Decode"), "the weight table names the adapter");
+
+  const piData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-pi-h3-"));
+  const workflowDir = path.join(piData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "pi-h3-1.5-4step-i2v.api.json"), path.join(workflowDir, "pi-h3-1.5-4step-i2v.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "pi-h3-1.5-4step-i2v.map.json"), path.join(workflowDir, "pi-h3-1.5-4step-i2v.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = piData;
+  assert(files.listCustomGraphSlugs().includes("pi-h3-1.5-4step-i2v"), "the dotted slug is listed from data/workflows");
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("pi-h3 check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: piData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:pi-h3-1.5-4step-i2v"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when piFlow nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing piFlow nodes");
+    assert(nodeOut.includes("pi-Flow Scheduler") && nodeOut.includes("Load LakonLab Adapter"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(nodeOut.includes("ComfyUI-piFlow") && nodeOut.includes("custom_nodes/ComfyUI-piFlow"), `comfy:check gives the install hint\n${nodeOut}`);
+    assert(/does not install nodes/.test(nodeOut), "comfy:check does not offer to install nodes");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:pi-h3-1.5-4step-i2v"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0, `comfy:check should fail when pi-H3 weights are missing\n${fileOut}`);
+    assert(/Result: fail/.test(fileOut) && fileOut.includes("pi_h3_1_5_4step_adapter.safetensors"), `comfy:check names the adapter\n${fileOut}`);
+    assert(fileOut.includes("minimax_h3_fl2va_pruned_int8_convrot.safetensors") && fileOut.includes("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"), "comfy:check names the trunk and the text encoder");
+    assert(fileOut.includes("minimax_h3_video_vae_int8_convrot.safetensors") && fileOut.includes("minimax_h3_audio_vae_fp32.safetensors"), "comfy:check names both VAEs");
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download pi-H3 weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:pi-h3-1.5-4step-i2v"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the pi-H3 1.5 fixture\n${passOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(piData, { recursive: true, force: true });
+  }
+}
+
 async function checkUpscale() {
   const graph = await import("../src/lib/upscale-graph");
   const storage = await import("../src/lib/storage");
@@ -5220,6 +5518,7 @@ async function main() {
   await checkVimooExample();
   await checkPan2Example();
   await checkHunyuan15Example();
+  await checkPiH3Example();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");
