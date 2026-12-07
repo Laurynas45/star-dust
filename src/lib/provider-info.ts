@@ -436,6 +436,7 @@ export function describeProviderUse(opts: {
         errors: [`Custom graph ${comfy.workflow} was not loaded.`],
         readsPrompt: false,
         needsEndImage: false,
+        endImageOptional: false,
         sendsSeed: false,
         sendsSteps: false,
         sendsCfg: false,

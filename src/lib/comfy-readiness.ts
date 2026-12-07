@@ -1056,6 +1056,9 @@ export const COMFY_CHECK_WORKFLOW_FLAGS = [
  * Custom node packs a missing class comes from.
  * Core nodes stay on the Update ComfyUI line. These packs are not part of ComfyUI.
  */
+const FREEVIDEO_HINT =
+  "From the ComfyUI custom_nodes directory, run cd ComfyUI/custom_nodes && git clone https://github.com/FlashML-org/FreeVideo.git and restart ComfyUI.";
+
 const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
   "pi-Flow Scheduler": {
     pack: "ComfyUI-piFlow",
@@ -1064,6 +1067,14 @@ const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
   "Load LakonLab Adapter": {
     pack: "ComfyUI-piFlow",
     hint: "Clone https://github.com/Lakonik/ComfyUI-piFlow into ComfyUI/custom_nodes/ComfyUI-piFlow and restart ComfyUI. ComfyUI-piFlow requires ComfyUI 0.45.0 or later.",
+  },
+  FreeVideoGenerate: {
+    pack: "FreeVideo",
+    hint: FREEVIDEO_HINT,
+  },
+  FreeVideoMedia: {
+    pack: "FreeVideo",
+    hint: FREEVIDEO_HINT,
   },
 };
 

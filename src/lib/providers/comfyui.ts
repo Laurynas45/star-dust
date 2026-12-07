@@ -68,6 +68,7 @@ import {
 } from "../upscale-graph";
 import {
   customEndMissingMessage,
+  customGraphRequiresEndImage,
   formatCustomGraphFailure,
   injectCustomWorkflow,
   type CustomGraph,
@@ -743,7 +744,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     const loaded = loadCustomGraphById(planned.workflow);
     if (!loaded.ok) fail(jobId, formatCustomGraphFailure(planned.workflow, loaded.errors));
     customGraph = loaded.graph;
-    if (customGraph.map.endImage && !initial.endImagePath) {
+    if (customGraphRequiresEndImage(customGraph.map.endImage) && !initial.endImagePath) {
       fail(jobId, customEndMissingMessage(customGraph.map.name, customGraph.id));
     }
   }
@@ -905,7 +906,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     });
   } else if (customGraph && isCustomGraphId(plan.workflow)) {
     const pixels = imagePixelSize(bytes);
-    if (customGraph.map.endImage && !endImageName) {
+    if (customGraphRequiresEndImage(customGraph.map.endImage) && !endImageName) {
       fail(jobId, customEndMissingMessage(customGraph.map.name, customGraph.id));
     }
     workflow = injectCustomWorkflow(customGraph.nodes, customGraph.map, {

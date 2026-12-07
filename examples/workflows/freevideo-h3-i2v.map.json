@@ -1,0 +1,23 @@
+{
+  "name": "FreeVideo H3 image-to-video (example)",
+  "startImage": { "node": "3", "input": "image" },
+  "endImage": { "node": "4", "input": "image", "optional": true },
+  "prompt": { "node": "1", "input": "text" },
+  "seed": { "node": "1", "input": "seed" },
+  "frames": {
+    "node": "1",
+    "input": "frames",
+    "fps": 24,
+    "rule": "17n+5",
+    "min": 39,
+    "max": 362
+  },
+  "size": {
+    "width": { "node": "1", "input": "width" },
+    "height": { "node": "1", "input": "height" },
+    "maxWidth": 1344,
+    "maxHeight": 768,
+    "snap": 32
+  },
+  "output": { "node": "1" }
+}
