@@ -5226,6 +5226,303 @@ async function checkPiH3Example() {
   }
 }
 
+async function checkFreeVideoExample() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const sampler = await import("../src/lib/sampler");
+  const loras = await import("../src/lib/loras");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "freevideo-h3-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "freevideo-h3-i2v.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the FreeVideo example is an API export");
+  assert(Object.keys(graph).length === 4, `FreeVideo example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of ["FreeVideoGenerate", "FreeVideoMedia", "LoadImage"]) {
+    assert(classes.has(name), `FreeVideo example includes ${name}`);
+  }
+  assert(classes.size === 3, `FreeVideo example class count ${classes.size}`);
+  assert(
+    !classes.has("FreeVideoLoRA") && !classes.has("UNETLoader") && !classes.has("SaveVideo") && !classes.has("LoraLoaderModelOnly"),
+    "the example does not add a diffusion loader, SaveVideo, or a LoRA node"
+  );
+  assert(graph["1"]?.class_type === "FreeVideoGenerate", "node 1 is FreeVideoGenerate");
+  assert(graph["1"]?.inputs?.width === 1344 && graph["1"]?.inputs?.height === 768 && graph["1"]?.inputs?.seconds === 10, "the export is 1344x768 and 10 seconds");
+  assert(graph["1"]?.inputs?.frames === 243 && graph["1"]?.inputs?.seed === 2026090903, "243 frames is the template's 10 seconds, and the seed is the template seed");
+  assert(graph["1"]?.inputs?.two_pass === true && graph["1"]?.inputs?.base_steps === 8 && graph["1"]?.inputs?.refine_steps === 3, "the sample is the 8+3 faster second pass");
+  assert(graph["1"]?.inputs?.media?.[0] === "2", "Generate reads the media node");
+  assert(!Object.prototype.hasOwnProperty.call(graph["1"]?.inputs ?? {}, "first") && !Object.prototype.hasOwnProperty.call(graph["1"]?.inputs ?? {}, "last"), "Generate's own first and last sockets stay unconnected");
+  assert(typeof graph["1"]?.inputs?.text === "string" && String(graph["1"]?.inputs?.text).includes("integrated_multimodal_description"), "the prompt is the template's MiniMax H3 example");
+  assert(graph["2"]?.inputs?.assets === "[]" && graph["2"]?.inputs?.first?.[0] === "3" && graph["2"]?.inputs?.last?.[0] === "4", "the media list is empty and both frames are LoadImage nodes");
+  assert(graph["3"]?.inputs?.image === "example.png" && graph["4"]?.inputs?.image === "end.png", "the still filenames are placeholders");
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `FreeVideo mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(valid.map.model.length === 0, "FreeVideo names no diffusion model");
+  assert(!loras.workflowLoadsLoras("custom:freevideo-h3-i2v", valid.map.model), "a LoRA list is not inserted");
+  assert(/does not name a diffusion model/.test(loras.CUSTOM_LORA_NOT_APPLIED), "the existing LoRA note is the one a list would get");
+  assert(valid.map.seed !== null && valid.map.steps === null && valid.map.cfg === null, "seed is named, and steps and CFG stay unnamed");
+  assert(valid.map.negativePrompt === null && valid.map.lowMemory === null, "no negative prompt and no low-memory cap");
+  assert(valid.map.endImage?.optional === true && !custom.customGraphRequiresEndImage(valid.map.endImage), "the end still is optional");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "17n+5", "frames use 24 fps and 17n+5");
+  assert(valid.map.frames?.min === 39 && valid.map.frames.max === 362, "frame bounds are the node minimum and the 15 second cap");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 39, "one second becomes 39 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 107, "four seconds become 107 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 243, "ten seconds become 243 frames");
+  assert(custom.snapFrameCount(15, valid.map.frames!, valid.map.frames!.max) === 362, "fifteen seconds become 362 frames");
+  assert(custom.snapFrameCount(20, valid.map.frames!, valid.map.frames!.max) === 362, "a longer shot stays at 362 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(!low.changes && /does nothing/.test(low.text), "low memory does nothing for this mapping");
+  const promptBefore = graph["1"]?.inputs?.text;
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "integrated_multimodal_description: A lantern over the water.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["3"]?.inputs?.image === "harbor.png", "FreeVideo injection writes the start image");
+  assert(injected["1"]?.inputs?.text === "integrated_multimodal_description: A lantern over the water.", "FreeVideo injection writes the prompt");
+  assert(injected["1"]?.inputs?.text !== promptBefore, "the template prompt is replaced");
+  assert(injected["1"]?.inputs?.seed === 4242, "FreeVideo injection writes the seed");
+  assert(injected["1"]?.inputs?.frames === 107, "four seconds write 107 frames");
+  assert(injected["1"]?.inputs?.seconds === 10, "Duration stays at the template's 10 seconds");
+  assert(injected["1"]?.inputs?.width === 1344 && injected["1"]?.inputs?.height === 768, "1920x1080 fits in 1344x768");
+  assert(injected["1"]?.inputs?.two_pass === true && injected["1"]?.inputs?.base_steps === 8, "injection does not rewrite the sample");
+  assert(injected["2"]?.inputs?.first?.[0] === "3", "the first frame stays connected");
+  assert(injected["1"]?.inputs?.media?.[0] === "2", "Generate still reads the media node");
+  assert(!injected["4"] && !Object.prototype.hasOwnProperty.call(injected["2"]?.inputs ?? {}, "last"), "a shot with no end still drops the last frame");
+  assert(graph["4"]?.inputs?.image === "end.png" && graph["2"]?.inputs?.last?.[0] === "4", "injection does not change the export");
+  const withEnd = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    endImageName: "dusk.png",
+    prompt: "a lantern",
+    seed: 7,
+    durationSec: 10,
+    width: 640,
+    height: 480,
+    lowMemory: false,
+  });
+  assert(withEnd["4"]?.inputs?.image === "dusk.png" && withEnd["2"]?.inputs?.last?.[0] === "4", "an end still is written and the last frame stays connected");
+  assert(withEnd["1"]?.inputs?.frames === 243 && withEnd["1"]?.inputs?.width === 640 && withEnd["1"]?.inputs?.height === 480, "ten seconds stay 243 frames, and a still inside the box is not enlarged");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 200,
+    height: 200,
+    lowMemory: true,
+  });
+  assert(small["1"]?.inputs?.width === 192 && small["1"]?.inputs?.height === 192, "a still under 256 is not enlarged");
+  assert(small["1"]?.inputs?.frames === 107, "low memory does not change the frame count");
+  const snapped = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1000,
+    height: 600,
+    lowMemory: false,
+  });
+  assert(snapped["1"]?.inputs?.width === 992 && snapped["1"]?.inputs?.height === 608, "sides snap to 32");
+  let requiredThrew = false;
+  try {
+    custom.injectCustomWorkflow(valid.nodes, { ...valid.map, endImage: { node: "4", input: "image" } }, {
+      imageName: "harbor.png",
+      prompt: "a lantern",
+      seed: 1,
+      durationSec: 4,
+      width: 640,
+      height: 480,
+      lowMemory: false,
+    });
+  } catch (err) {
+    requiredThrew = err instanceof Error && /no filename/.test(err.message);
+  }
+  assert(requiredThrew, "an end image without optional still requires a filename");
+  const shared = custom.validateCustomGraph(
+    {
+      ...graph,
+      "3": { class_type: "LoadImage", inputs: { image: "example.png", extra: "x" } },
+    },
+    { ...mapping, endImage: { node: "3", input: "extra", optional: true } }
+  );
+  assert(shared.ok, `a shared node should still parse: ${shared.ok ? "" : shared.errors.join(" | ")}`);
+  if (!shared.ok) throw new Error("unreachable");
+  let sharedThrew = false;
+  try {
+    custom.injectCustomWorkflow(shared.nodes, shared.map, {
+      imageName: "harbor.png",
+      prompt: "a lantern",
+      seed: 1,
+      durationSec: 4,
+      width: 640,
+      height: 480,
+      lowMemory: false,
+    });
+  } catch (err) {
+    sharedThrew = err instanceof Error && /cannot leave out node 3/.test(err.message);
+  }
+  assert(sharedThrew, "an optional end image cannot drop the start image's node");
+  const badOptional = custom.validateCustomGraph(graph, {
+    ...mapping,
+    endImage: { node: "4", input: "image", optional: "yes" },
+  });
+  assert(!badOptional.ok, "a non-boolean optional flag is refused");
+  if (badOptional.ok) throw new Error("unreachable");
+  assert(badOptional.errors.some((error) => /optional must be true or false/.test(error)), `the optional flag is named\n${badOptional.errors.join("\n")}`);
+  const badStart = custom.validateCustomGraph(graph, {
+    ...mapping,
+    startImage: { node: "3", input: "image", optional: true },
+  });
+  assert(!badStart.ok, "optional is not a start-image field");
+  if (badStart.ok) throw new Error("unreachable");
+  assert(badStart.errors.some((error) => /startImage field "optional"/.test(error)), `the unknown field is named\n${badStart.errors.join("\n")}`);
+  const noted = custom.noteFromGraph({
+    id: "custom:freevideo-h3-i2v",
+    slug: "freevideo-h3-i2v",
+    apiFile: "data/workflows/freevideo-h3-i2v.api.json",
+    mapFile: "data/workflows/freevideo-h3-i2v.map.json",
+    nodes: valid.nodes,
+    map: valid.map,
+  });
+  assert(!noted.needsEndImage && noted.endImageOptional && !noted.loadsLoras, "the note does not require an end still and does not load LoRAs");
+  const sent = custom.formatCustomProviderNote(noted, {
+    modelName: "ComfyUI",
+    lowMemory: false,
+    hasEndImage: true,
+    hasCharacterSheet: false,
+    serverNote: "server.",
+  });
+  const skipped = custom.formatCustomProviderNote(noted, {
+    modelName: "ComfyUI",
+    lowMemory: false,
+    hasEndImage: false,
+    hasCharacterSheet: false,
+    serverNote: "server.",
+  });
+  assert(/end image is sent/.test(sent.providerNote), "a shot with an end still says it is sent");
+  assert(/no end still/.test(skipped.providerNote) && /still runs/.test(skipped.providerNote), "a shot with no end still still runs");
+  assert(!/was not started/.test(skipped.providerNote), "a missing end still is not a refusal");
+  const card = custom.customGraphCard({
+    id: "custom:freevideo-h3-i2v",
+    slug: "freevideo-h3-i2v",
+    apiFile: "data/workflows/freevideo-h3-i2v.api.json",
+    mapFile: "data/workflows/freevideo-h3-i2v.map.json",
+    nodes: valid.nodes,
+    map: valid.map,
+  });
+  assert(!card.needsEndImage && /still runs/.test(card.goodAt), "the card does not require an end still");
+  const skippedSampler = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 20, cfg: 1 });
+  assert(skippedSampler.workflow === valid.nodes, "unnamed steps and CFG are not written");
+  assert(skippedSampler.applied.steps == null && skippedSampler.applied.cfg == null, "the sampler result records that nothing was written");
+  assert(skippedSampler.workflow["1"]?.inputs?.base_steps === 8, "the first-pass step count stays 8");
+  assert(
+    skippedSampler.notes.some((note) => /Steps 20/.test(note) && /steps input/.test(note)) &&
+      skippedSampler.notes.some((note) => /CFG 1/.test(note) && /cfg input/.test(note)),
+    "the job note names the unused step count and CFG"
+  );
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-freevideo-h3.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, unknown>;
+  const slots = readiness.literalModelSlots(graph);
+  assert(slots.length === 0, "the export names no weight file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, { source: "custom" });
+  assert(
+    ready.ok,
+    `FreeVideo fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+  const absent = structuredClone(objectInfo);
+  delete absent.FreeVideoGenerate;
+  delete absent.FreeVideoMedia;
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, slots, { source: "custom" });
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing FreeVideo nodes block the queue");
+  for (const name of ["FreeVideoGenerate", "FreeVideoMedia"]) {
+    const text = missingNodes.missingNodes.find((issue) => issue.classType === name)?.nextStep ?? "";
+    assert(/FreeVideo/.test(text) && /cd ComfyUI\/custom_nodes && git clone https:\/\/github.com\/FlashML-org\/FreeVideo\.git/.test(text), `the install hint names FreeVideo\n${text}`);
+    assert(/custom graph/.test(text) && /does not install nodes/.test(text), `the install hint names a custom graph\n${text}`);
+    assert(!/Update ComfyUI/.test(text), "a FreeVideo node is not described as a core ComfyUI update");
+  }
+  const noLoader = structuredClone(objectInfo);
+  delete noLoader.LoadImage;
+  const coreMissing = readiness.checkComfyReadiness(graph, noLoader, slots, { source: "custom" });
+  const loadText = coreMissing.missingNodes.find((issue) => issue.classType === "LoadImage")?.nextStep ?? "";
+  assert(/Update ComfyUI/.test(loadText) && !/git clone/.test(loadText), "a missing core node still says to update ComfyUI");
+
+  const fvData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-freevideo-"));
+  const workflowDir = path.join(fvData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "freevideo-h3-i2v.api.json"), path.join(workflowDir, "freevideo-h3-i2v.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "freevideo-h3-i2v.map.json"), path.join(workflowDir, "freevideo-h3-i2v.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = fvData;
+  assert(files.listCustomGraphSlugs().includes("freevideo-h3-i2v"), "the slug is listed from data/workflows");
+  const described = files.describeCustomGraph("custom:freevideo-h3-i2v");
+  assert(described.ok && described.endImageOptional && !described.needsEndImage && !described.loadsLoras, "the loaded graph keeps the optional end still");
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("freevideo check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: fvData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:freevideo-h3-i2v"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when FreeVideo nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing FreeVideo nodes");
+    assert(nodeOut.includes("FreeVideoGenerate") && nodeOut.includes("FreeVideoMedia"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(
+      nodeOut.includes("FreeVideo") && nodeOut.includes("cd ComfyUI/custom_nodes && git clone https://github.com/FlashML-org/FreeVideo.git"),
+      `comfy:check gives the install hint\n${nodeOut}`
+    );
+    assert(/does not install nodes/.test(nodeOut), "comfy:check does not offer to install nodes");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:freevideo-h3-i2v"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the FreeVideo fixture\n${passOut}`);
+    assert(!/safetensors/.test(passOut), "the passing check does not name a weight file");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(fvData, { recursive: true, force: true });
+  }
+}
+
 async function checkUpscale() {
   const graph = await import("../src/lib/upscale-graph");
   const storage = await import("../src/lib/storage");
@@ -5519,6 +5816,7 @@ async function main() {
   await checkPan2Example();
   await checkHunyuan15Example();
   await checkPiH3Example();
+  await checkFreeVideoExample();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");

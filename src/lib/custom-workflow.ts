@@ -18,6 +18,11 @@ export type ApiGraph = Record<string, GraphNode>;
 export type InputBinding = {
   node: string;
   input: string;
+  /**
+   * Only endImage uses this. True means a shot with no end still still runs:
+   * the mapped LoadImage and the wire that reads it are left out of the prompt.
+   */
+  optional?: boolean;
 };
 
 /**
@@ -155,6 +160,11 @@ export function customEndMissingMessage(name: string, id: string): string {
   return `${name} (${id}) needs an end still. This shot has no end image, so the job was not started. Star Dust does not switch this graph to another one.`;
 }
 
+/** True when a named end image is required. An optional end image is not. */
+export function customGraphRequiresEndImage(end: InputBinding | null): boolean {
+  return end !== null && end.optional !== true;
+}
+
 /**
  * Checks the mapping against the API graph.
  * Every problem is returned. A failure has no map, so a caller cannot apply part of it.
@@ -219,7 +229,9 @@ export function customGraphCard(graph: CustomGraph): CustomGraphCard {
     ? "Star Dust writes the shot prompt."
     : "The mapping does not name a prompt, so the prompt is not written.";
   const end = graph.map.endImage
-    ? "An end still is required. A shot without one does not run."
+    ? graph.map.endImage.optional
+      ? "An end still is sent when the shot has one. A shot without one still runs."
+      : "An end still is required. A shot without one does not run."
     : "An end still is not sent.";
   const low = lowMemorySummary(graph.map);
   return {
@@ -234,7 +246,7 @@ export function customGraphCard(graph: CustomGraph): CustomGraphCard {
     defaults: defaultsSummary(graph.map),
     lowMemory: low.text,
     detail: `${graph.apiFile} and ${graph.mapFile}. The video is read from node ${graph.map.output.node}.`,
-    needsEndImage: graph.map.endImage !== null,
+    needsEndImage: customGraphRequiresEndImage(graph.map.endImage),
     readsPrompt: graph.map.prompt !== null,
     loadsLoras: graph.map.model.length > 0,
   };
@@ -267,6 +279,8 @@ export type CustomGraphNote = {
   errors: string[];
   readsPrompt: boolean;
   needsEndImage: boolean;
+  /** True when an end still is written only if the shot has one. */
+  endImageOptional: boolean;
   sendsSeed: boolean;
   sendsSteps: boolean;
   sendsCfg: boolean;
@@ -290,7 +304,8 @@ export function noteFromGraph(graph: CustomGraph): CustomGraphNote {
     file: graph.apiFile,
     errors: [],
     readsPrompt: graph.map.prompt !== null,
-    needsEndImage: graph.map.endImage !== null,
+    needsEndImage: customGraphRequiresEndImage(graph.map.endImage),
+    endImageOptional: graph.map.endImage?.optional === true,
     sendsSeed: graph.map.seed !== null,
     sendsSteps: graph.map.steps !== null,
     sendsCfg: graph.map.cfg !== null,
@@ -319,6 +334,7 @@ export function noteFromFailure(id: `custom:${string}`, errors: string[]): Custo
     errors,
     readsPrompt: false,
     needsEndImage: false,
+    endImageOptional: false,
     sendsSeed: false,
     sendsSteps: false,
     sendsCfg: false,
@@ -354,6 +370,7 @@ export function formatCustomProviderNote(
   const sends: string[] = ["the start image"];
   if (note.readsPrompt) sends.push("the prompt");
   if (note.needsEndImage) sends.push("the end image");
+  else if (note.endImageOptional) sends.push("the end image when the shot has one");
   if (note.sendsFrames) sends.push("a frame count from the shot duration");
   if (note.sendsSize) sends.push("the output size");
   if (note.sendsSeed) sends.push("the seed");
@@ -377,6 +394,12 @@ export function formatCustomProviderNote(
       opts.hasEndImage
         ? "The end image is sent to the mapped input."
         : customEndMissingMessage(note.title, note.id)
+    );
+  } else if (note.endImageOptional) {
+    parts.push(
+      opts.hasEndImage
+        ? "The end image is sent to the mapped input."
+        : "This shot has no end still. The last frame stays unconnected, and the shot still runs."
     );
   } else if (opts.hasEndImage) {
     parts.push("The end image was not sent. This mapping does not name an end image.");
@@ -464,10 +487,13 @@ export function injectCustomWorkflow(nodes: ApiGraph, map: CustomGraphMap, opts:
   const next = structuredClone(nodes);
   writeBinding(next, map.startImage, opts.imageName);
   if (map.endImage) {
-    if (!opts.endImageName) {
+    if (opts.endImageName) {
+      writeBinding(next, map.endImage, opts.endImageName);
+    } else if (map.endImage.optional) {
+      omitOptionalEndImage(next, map.endImage, map);
+    } else {
       throw new Error("End image is mapped and no filename was provided.");
     }
-    writeBinding(next, map.endImage, opts.endImageName);
   }
   if (map.prompt) writeBinding(next, map.prompt, opts.prompt);
   if (map.seed) writeBinding(next, map.seed, opts.seed);
@@ -499,6 +525,25 @@ export function preflightBox(
 }
 
 type ParsedBinding = { label: string; node: string; input: string | null };
+
+/**
+ * A shot with no end still leaves the end LoadImage out of the prompt and drops
+ * the wire that reads it. The rest of the graph is not rewired.
+ */
+function omitOptionalEndImage(nodes: ApiGraph, binding: InputBinding, map: CustomGraphMap): void {
+  if (binding.node === map.output.node || binding.node === map.startImage.node) {
+    throw new Error(
+      `Custom graph injection cannot leave out node ${binding.node}. The optional end image has to name its own LoadImage.`
+    );
+  }
+  delete nodes[binding.node];
+  for (const node of Object.values(nodes)) {
+    if (!node.inputs) continue;
+    for (const [key, value] of Object.entries(node.inputs)) {
+      if (isLink(value) && String(value[0]) === binding.node) delete node.inputs[key];
+    }
+  }
+}
 
 function writeBinding(nodes: ApiGraph, binding: { node: string; input: string }, value: unknown) {
   const node = nodes[binding.node];
@@ -576,7 +621,7 @@ function readMap(
   const steps = readOptionalBinding(mapping.steps, "steps", errors);
   const cfg = readOptionalBinding(mapping.cfg, "cfg", errors);
   const model = readModel(mapping.model, errors);
-  const endImage = readOptionalBinding(mapping.endImage, "endImage", errors);
+  const endImage = readEndImage(mapping.endImage, errors);
   const frames = readFrames(mapping.frames, errors);
   const size = readSize(mapping.size, errors);
   const output = readOutput(mapping.output, errors);
@@ -732,6 +777,27 @@ function readName(value: unknown, errors: string[]): string | null {
     return null;
   }
   return name;
+}
+
+function readEndImage(value: unknown, errors: string[]): InputBinding | null | undefined {
+  if (value === undefined) return null;
+  if (!isRecord(value)) {
+    errors.push("endImage must be { node, input }, or omit the field.");
+    return undefined;
+  }
+  pushUnknown(value, ["node", "input", "optional"], "endImage", errors);
+  const node = readId(value.node, "endImage node", errors);
+  const input = readId(value.input, "endImage input", errors);
+  let optional = false;
+  if ("optional" in value && value.optional !== undefined) {
+    if (typeof value.optional !== "boolean") {
+      errors.push("endImage optional must be true or false. Omit it when an end still is required.");
+      return undefined;
+    }
+    optional = value.optional;
+  }
+  if (!node || !input) return undefined;
+  return optional ? { node, input, optional: true } : { node, input };
 }
 
 function readOptionalBinding(
@@ -971,7 +1037,7 @@ function pushUnknown(value: Record<string, unknown>, allowed: readonly string[],
   }
 }
 
-function isLink(value: unknown): boolean {
+function isLink(value: unknown): value is [string | number, number, ...unknown[]] {
   if (!Array.isArray(value) || value.length < 2) return false;
   const [id, slot] = value;
   const idOk = typeof id === "string" || typeof id === "number";

@@ -1,0 +1,58 @@
+{
+  "1": {
+    "inputs": {
+      "text": "integrated_multimodal_description: [Shot 1] A premium cinematic, photorealistic wide shot opens above an immense black-glass desert at blue hour. A lone explorer in a deep cobalt coat stands on a mirror-bright salt basin while a colossal ringed observatory hangs in the clouds ahead, its bronze arcs catching the first edge of sunrise. Fine dust moves in deliberate ribbons across the reflective ground. The camera glides forward at low altitude, then rises toward the observatory as distant thunder rolls through the valley; every surface remains sharp, physically coherent, and richly detailed. [Shot 2] At 00:03.000, the observatory awakens in one fluid transformation. Its concentric rings rotate into alignment and release a luminous river of gold and turquoise particles. The camera accelerates through the moving rings in a single uninterrupted arc, passing close to engraved bronze, translucent glass, and drifting sparks. The light river climbs into the storm and becomes a vast aurora that reflects across the salt basin; the explorer remains the same scale and position as the camera sweeps around them. [Shot 3] At 00:07.000, the camera completes the orbit and settles into a majestic centered composition: the observatory, aurora, and mirrored desert form one continuous horizon beneath a clearing sky. The aurora folds into a simple luminous circle above the explorer, then the image resolves smoothly into a restrained dark title card. During the final second, clean luminous lettering reads exactly “FreeVideo”, with no other words or logos. Hold the final frame long enough to read; no subtitles, no glitches, no extra text.\n\noverall_soundscape: Begin with a high open wind, fine salt skittering over glass, and distant thunder. As the rings align, add precise metallic resonance and a rising electrical shimmer; the particle river becomes a broad airy rush that travels around the camera. Let the final aurora fade into a clean, quiet tail beneath the title.\n\nnon_diegetic_music: A restrained cinematic pulse begins with low strings and glassy harmonics, expands into full strings and deep brass as the observatory opens, then resolves into one bright, confident chord under the final title.",
+      "width": 1344,
+      "height": 768,
+      "seconds": 10,
+      "seed": 2026090903,
+      "media": [
+        "2",
+        0
+      ],
+      "two_pass": true,
+      "base_steps": 8,
+      "refine_steps": 3,
+      "frames": 243
+    },
+    "class_type": "FreeVideoGenerate",
+    "_meta": {
+      "title": "FreeVideo · Generate & Preview"
+    }
+  },
+  "2": {
+    "inputs": {
+      "assets": "[]",
+      "first": [
+        "3",
+        0
+      ],
+      "last": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "FreeVideoMedia",
+    "_meta": {
+      "title": "FreeVideo · Media"
+    }
+  },
+  "3": {
+    "inputs": {
+      "image": "example.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "First frame"
+    }
+  },
+  "4": {
+    "inputs": {
+      "image": "end.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Last frame"
+    }
+  }
+}
