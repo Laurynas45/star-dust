@@ -144,7 +144,7 @@ The template lists those four files at about 19.53 GB, 14.61 GB, 2.62 GB, and 57
 
 The MiniMax H3 weights use the [MiniMax H3 Community License Agreement](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE), not MIT. That agreement has conditions you must read before commercial use. The grant is limited to the Applicable Territory. The European Union, the United Kingdom, the Republic of Korea, and the United States are excluded unless MiniMax grants a separate license. Commercial products and services that generate more than 20 million US dollars in yearly revenue need prior written authorization from MiniMax. The agreement's additional note says the Qwen3-VL-32B encoder is Apache 2.0. Star Dust ships only the graph JSON. That JSON stays under this project's MIT license.
 
-A 4-step draft for these same FL2VA weights is [pi-H3 1.5 4-step image-to-video](#pi-h3-15-4-step-image-to-video). It needs the ComfyUI-piFlow custom nodes. Use it to iterate on a shot, then render that shot on this graph.
+A 4-step draft for these same FL2VA weights is [pi-H3 1.5 4-step image-to-video](#pi-h3-15-4-step-image-to-video). It needs the ComfyUI-piFlow custom nodes. Use it to iterate on a shot, then render that shot on this graph. A low-resolution pass that Steppe then upscales is [MiniMax H3 Steppe image-to-video](#minimax-h3-steppe-image-to-video).
 
 A pinned character sheet is sent only when the call has a reference-image input. Mock, the shipped ComfyUI workflows, and the default fal and Replicate calls do not. The face will not match the sheet.
 
@@ -285,7 +285,7 @@ The slug is a lowercase name such as `wan22-ti2v-5b` or `hunyuan-video-1.5-720p-
 - `steps` — optional. `{ "node", "input" }`. Star Dust writes the step override there when the project or the shot sets one. Leave it out and a set step count is not written. The job note says so.
 - `cfg` — optional. The same shape. Star Dust writes the CFG override there when one is set. Leave it out and a set CFG is not written. The job note says so.
 - `model` — optional. A list of `{ "node": "<id>" }`. `output` is the MODEL slot. Leave it out to use 0. When the shot or the project has a LoRA list, Star Dust inserts core `LoraLoaderModelOnly` nodes after each named output and rewires every node that reads it. The same list is applied to each named node, including a high-noise and low-noise pair. The node has to be in the API graph. An unknown node is an error when the mapping is loaded, and the errors are listed together. A node whose `/object_info` output is not MODEL is an error from `comfy:check` and before a render is queued. Omit `model` and the graph is not changed. If a LoRA list is set, the job note says the LoRAs were not applied.
-- `frames` — shot seconds times `fps`, then snapped. `rule` is `4n+1`, `8n+1`, or another `An+B` where B is smaller than A. `max` caps the length. `fps` is only that conversion. Other fps widgets in the graph are not rewritten. Set those in the export so they match.
+- `frames` — shot seconds times `fps`, then snapped. `rule` is `4n+1`, `8n+1`, or another `An+B` where B is smaller than A. `max` caps the length. `fps` is that conversion. Leave `playback` out and other fps widgets stay as exported. `playback` is `{ "node", "input", "scale" }`, with optional `lengthScale` and `lengthOffset`. Star Dust writes `fps` times `scale` on that input. Set `lengthScale` and `lengthOffset` together when the played frame count is `lengthScale` times the sampled length, plus `lengthOffset`. A scale of 2, length scale 2, and offset -5 is an H3 temporal upscale: twice the sampled length, minus 5 frames, at twice the fps.
 - `size` — the still is fitted inside the box. Sides snap to `snap` (32 if you omit it). A still that is already smaller is not enlarged.
 - `endImage` — if you name it, the shot must have an end still. If it does not, the job does not start, and Star Dust does not switch to another graph. Set `"optional": true` when the node can run without a last frame. A shot with an end still writes the filename, and the wire stays. A shot without one leaves that LoadImage out of the prompt and drops the wire that reads it, and the shot still runs. The optional end image has to name its own LoadImage, not the start image and not the node that saves the video. Leave `endImage` out when the graph should ignore an end still.
 - `output` — the node whose file is downloaded. A file from another node is not used.
@@ -507,6 +507,52 @@ The mapping sets no low-memory cap, so the low-memory preset does not change the
 
 FreeVideo's README states: "The code is released under the Apache License 2.0. The model weights are licensed under the MiniMax H3 Community License, which includes territorial and acceptable-use restrictions." That licence is the [MiniMax H3 Community License Agreement](https://huggingface.co/OpenVDN/vdn-minimax-h3-edge/blob/main/LICENSE) on the edge weights, the same agreement the shipped MiniMax H3 graph names. The license date is August 2, 2026. The grant is limited to the Applicable Territory. The European Union, the United Kingdom, the Republic of Korea, and the United States are excluded unless MiniMax grants a separate license. Commercial products and services that generate more than 20 million US dollars in yearly revenue need prior written authorization from MiniMax. The agreement's additional note says the Qwen3-VL-32B encoder is Apache 2.0. The latent upscaler's own manifest names MIT. Star Dust ships no weights. The graph JSON stays under this project's MIT license.
 
+### MiniMax H3 Steppe image-to-video
+
+`examples/workflows/minimax-h3-steppe-i2v.api.json` and `examples/workflows/minimax-h3-steppe-i2v.map.json` sample MiniMax H3 image-to-video at a low base size, then upscale the video latent with Steppe. Copy both files into `data/workflows/` and pick `custom:minimax-h3-steppe-i2v`.
+
+The sampler side follows the shipped MiniMax H3 graph: the same FL2VA int8 trunk, the same text encoder, the same two VAEs, `MiniMaxH3ImageToVideo`, `res_multistep`, and `BasicScheduler` at 20 steps. The upscale side follows [example_workflows/h3_video_steppe_upscale_spatiotemporal.json](https://github.com/TensorForger/ComfyUI-Steppe/blob/5fe50b319414e72dcd1abec8a98bfbbf49a0993d/example_workflows/h3_video_steppe_upscale_spatiotemporal.json) from [ComfyUI-Steppe](https://github.com/TensorForger/ComfyUI-Steppe) commit `5fe50b319414e72dcd1abec8a98bfbbf49a0993d` (1.4.0, 8 Dec 2026). That file is a reference-to-video graph. This copy is image-to-video. The chain after the sampler is `LTXVSeparateAVLatent` (display name Separate AV Latent), then `SteppeUpscaleLatent`, then `VAEDecode` with the H3 video VAE, then `CreateVideo`. Star Dust does not install custom nodes and does not download weights.
+
+ComfyUI-Steppe 1.4.0 or later. H3 video is not in older releases. From the ComfyUI `custom_nodes` directory:
+
+```bash
+git clone https://github.com/TensorForger/ComfyUI-Steppe
+```
+
+Restart ComfyUI after that. ComfyUI-Manager, or `comfy node install steppe`, is the same pack.
+
+`SteppeLoadUpscaler` loads `steppe_h3_video_259M_4step.safetensors` from [TensorForger/Steppe-H3-Video](https://huggingface.co/TensorForger/Steppe-H3-Video). Put that file in `ComfyUI/models/latent_upscale_models/`. `dtype` stays `auto`, `compile` stays off, and `h3_tiling` stays `auto`. `SteppeUpscaleLatent` has spatial and temporal on, HFF 0.95, guidance 1, and steps 0, which uses the file's four Euler steps. Only the H3 video VAE is supported. The H3 image VAE uses a different latent space, and this graph does not load it.
+
+```bash
+npm run comfy:check -- --url http://127.0.0.1:8188 --workflow custom:minimax-h3-steppe-i2v
+```
+
+The check names a Steppe node class that `/object_info` does not list, and says to clone ComfyUI-Steppe. A missing core node, such as `MiniMaxH3ImageToVideo` or `LTXVSeparateAVLatent`, still says to update ComfyUI. The check names a weight filename the loader's list does not include, including `steppe_h3_video_259M_4step.safetensors` in `models/latent_upscale_models`. The check does not install the nodes and does not download the files.
+
+The four MiniMax files are the same ones the shipped graph loads. The Steppe file is the fifth:
+
+```
+ComfyUI/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+ComfyUI/models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
+ComfyUI/models/vae/minimax_h3_video_vae_int8_convrot.safetensors
+ComfyUI/models/vae/minimax_h3_audio_vae_fp32.safetensors
+ComfyUI/models/latent_upscale_models/steppe_h3_video_259M_4step.safetensors
+```
+
+Spatial upscaling doubles width and height. The export writes 384×544 on `MiniMaxH3ImageToVideo`, the 3:4 portrait size in the Steppe example (0.2 megapixels, multiple of 32). The mapping fits the still inside that box and snaps the sides to 32. A still that is already smaller is not enlarged. 384×544 becomes 768×1088 after the upscale. A 16:9 still fitted inside the box is doubled from that fitted size, not stretched to 768×1088.
+
+Temporal upscaling interpolates latent frames. H3 stays on a `17n+5` grid. 22 sampled frames become 39, 39 become 73, and 124 become 243. The played count is twice the sampled length, minus 5. Temporal upscaling needs at least 22 sampled frames. The mapping writes `length` at 24 fps, rule `17n+5`, at least 22, capped at 124. One second becomes 39 sampled frames and plays as 73. Four seconds become 107 and play as 209. Five seconds become 124 and play as 243. A longer shot stays at 124 sampled frames. `playback` writes `CreateVideo` `fps` at 48, twice the 24 fps used to count frames. The export's fps is already 48.
+
+`LTXVSeparateAVLatent` splits the sampler output. The video latent goes through Steppe and the H3 video VAE. The audio latent goes to `VAEDecodeAudio` and then to `CreateVideo`, around the upscaler. The original audio, when the sample has any, is that stream.
+
+The mapping writes the start image on `LoadImage`. It writes the prompt on `MiniMaxH3ImageToVideo` `prompt`. It writes the seed on `RandomNoise` `noise_seed`. It writes a step override on `BasicScheduler` `steps`. `BasicGuider` has no CFG input, so a CFG value is left off the graph and the job note says so. `endImage` is optional. A shot with an end still writes that file on the end `LoadImage`, and `last_frame` stays connected. A shot with no end still leaves that LoadImage out and drops `last_frame`. The shot still runs. It names `UNETLoader` node `1`. A LoRA list is inserted after that MODEL output. Star Dust ships no LoRA file.
+
+The low-memory preset caps the sampled length at 22 frames, which plays as 39 frames at 48 fps. It does not change the 384×544 box, and it does not unload the weights. The H3 files are still the large set the shipped graph loads.
+
+`h3_tiling` `auto` plans the upscaler pass for free VRAM. `tiled` keeps intermediate features in system RAM. `full` keeps the whole grid on the GPU. The [ComfyUI-Steppe README](https://github.com/TensorForger/ComfyUI-Steppe) lists upscaler-only times and GPU allocations for 384×544, 124 frames to 768×1088, 243 frames on an RTX 5090. That list does not include the H3 sample or the VAE decode. Star Dust did not measure VRAM or speed. Those notes are guidance, not a benchmark.
+
+The Steppe weights are under the MiniMax H3 Community License Agreement, the same agreement the shipped MiniMax H3 graph names. ComfyUI-Steppe's code is MIT. Star Dust ships no weights. The graph JSON stays under this project's MIT license.
+
 A bad mapping is refused in full. A wrong node id, a missing input, a wired input, and a bad length rule are all reported together. Star Dust does not run part of a broken mapping. An input that is already connected to another node is an error, because Star Dust writes a value and does not rewire the graph. An optional end image is the exception for a shot that has no end still: that LoadImage and the wire that reads it are left out of the prompt. The rest of the graph is not rewired.
 
 The id shows up next to the shipped graphs in Providers, on the project, and on a shot. A shot list stores `custom:<slug>`. Shipped graphs in that file stay their titles. If the files have been removed, the shot fails and names the slug. It does not fall back to SVD or to another shipped graph.
@@ -700,7 +746,7 @@ src/lib/conform.ts       one frame rate and size; Smooth frame rate is optional 
 src/lib/comfy-readiness.ts  ComfyUI node, model-file, and required-input check before a shot is queued
 fixtures/comfyui/        object_info fixtures for that check. No live server.
 docs/shotlist-schema.md  fields in that file
-examples/                Harbor dusk shot list, and examples/workflows for custom ComfyUI graphs (Wan 2.2 TI2V-5B, Vimoo-1.0-Lite TI2V Distilled, PAN 2 int8 image-to-video, HunyuanVideo 1.5 720p image-to-video)
+examples/                Harbor dusk shot list, and examples/workflows for custom ComfyUI graphs (Wan 2.2 TI2V-5B, Vimoo-1.0-Lite TI2V Distilled, PAN 2 int8 image-to-video, HunyuanVideo 1.5 720p image-to-video, MiniMax H3 Steppe image-to-video)
 src/lib/contact-sheet.ts ffmpeg contact sheet for a stitch and for that zip
 src/lib/mixed-pass.ts    names free clips and out-of-date shots before a stitch
 workflows/               shipped ComfyUI graphs (SVD, Wan 2.2 TI2V-5B, Wan 2.2 14B FLF2V, LTX-2.3, LTX-2.5, MiniMax H3) and the optional pack plan

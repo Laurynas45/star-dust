@@ -5808,6 +5808,299 @@ async function checkUpscale() {
   storage.saveSettings({ provider: "mock", comfyuiBaseUrl: "http://127.0.0.1:8188" });
 }
 
+async function checkSteppeH3Example() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "minimax-h3-steppe-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "minimax-h3-steppe-i2v.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the Steppe H3 example is an API export");
+  assert(Object.keys(graph).length === 19, `Steppe H3 example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "UNETLoader",
+    "CLIPLoader",
+    "VAELoader",
+    "LoadImage",
+    "MiniMaxH3ImageToVideo",
+    "KSamplerSelect",
+    "BasicScheduler",
+    "BasicGuider",
+    "RandomNoise",
+    "SamplerCustomAdvanced",
+    "LTXVSeparateAVLatent",
+    "SteppeLoadUpscaler",
+    "SteppeUpscaleLatent",
+    "VAEDecode",
+    "VAEDecodeAudio",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `Steppe H3 example includes ${name}`);
+  }
+  assert(classes.size === 17, `Steppe H3 example class count ${classes.size}`);
+  assert(graph["2"]?.inputs?.type === "minimax", "CLIPLoader type is minimax");
+  assert(graph["1"]?.inputs?.unet_name === "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "the diffusion file is the FL2VA int8 trunk");
+  assert(graph["3"]?.inputs?.vae_name === "minimax_h3_video_vae_int8_convrot.safetensors", "video decode uses the H3 video VAE");
+  assert(graph["4"]?.inputs?.vae_name === "minimax_h3_audio_vae_fp32.safetensors", "audio decode uses the H3 audio VAE");
+  assert(graph["6"]?.inputs?.width === 384 && graph["6"]?.inputs?.height === 544 && graph["6"]?.inputs?.length === 124, "the export is 384x544 and 124 frames");
+  assert(graph["6"]?.inputs?.first_frame?.[0] === "5" && graph["6"]?.inputs?.last_frame?.[0] === "19", "the first and last frames are connected");
+  assert(graph["7"]?.inputs?.sampler_name === "res_multistep", "the sampler is res_multistep");
+  assert(graph["8"]?.inputs?.steps === 20 && graph["8"]?.inputs?.scheduler === "simple" && graph["8"]?.inputs?.model?.[0] === "1", "the scheduler is 20 simple steps on the diffusion loader");
+  assert(graph["16"]?.class_type === "LTXVSeparateAVLatent" && graph["16"]?.inputs?.av_latent?.[0] === "11", "Separate AV Latent reads the sampler");
+  assert(graph["18"]?.inputs?.latent?.[0] === "16" && graph["18"]?.inputs?.latent?.[1] === 0, "Steppe reads the video latent");
+  assert(graph["18"]?.inputs?.upscaler?.[0] === "17", "Steppe reads the loader");
+  assert(graph["18"]?.inputs?.spatial === true && graph["18"]?.inputs?.temporal === true, "spatial and temporal upscaling are on");
+  assert(graph["18"]?.inputs?.hff === 0.95 && graph["18"]?.inputs?.guidance === 1 && graph["18"]?.inputs?.steps === 0, "HFF is 0.95, guidance is 1, and steps stay 0");
+  assert(graph["17"]?.inputs?.model_name === "steppe_h3_video_259M_4step.safetensors", "the upscaler file is the four-step H3 video model");
+  assert(graph["17"]?.inputs?.h3_tiling === "auto" && graph["17"]?.inputs?.dtype === "auto" && graph["17"]?.inputs?.compile === false, "h3_tiling is auto");
+  assert(graph["12"]?.inputs?.samples?.[0] === "18" && graph["12"]?.inputs?.vae?.[0] === "3", "video decode reads the upscaled latent and the H3 video VAE");
+  assert(graph["13"]?.inputs?.samples?.[0] === "16" && graph["13"]?.inputs?.samples?.[1] === 1 && graph["13"]?.inputs?.vae?.[0] === "4", "audio decode reads the separated audio latent");
+  assert(graph["14"]?.inputs?.images?.[0] === "12" && graph["14"]?.inputs?.audio?.[0] === "13", "CreateVideo keeps the original audio around the upscaler");
+  assert(graph["14"]?.inputs?.fps === 48, "the export fps is already twice 24");
+  assert(graph["15"]?.inputs?.filename_prefix === "video/minimax-h3-steppe", "SaveVideo keeps the example prefix");
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `Steppe H3 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(valid.map.frames?.playback?.scale === 2 && valid.map.frames.playback.lengthScale === 2 && valid.map.frames.playback.lengthOffset === -5, "playback doubles fps and uses 2n-5");
+  assert(valid.map.frames.fps === 24 && valid.map.frames.rule?.text === "17n+5" && valid.map.frames.min === 22 && valid.map.frames.max === 124, "frames are counted at 24 fps on 17n+5");
+  assert(custom.playbackFps(valid.map.frames) === 48, "playback fps is 48");
+  assert(custom.playedFrameCount(22, valid.map.frames) === 39, "22 sampled frames play as 39");
+  assert(custom.playedFrameCount(39, valid.map.frames) === 73, "39 sampled frames play as 73");
+  assert(custom.playedFrameCount(124, valid.map.frames) === 243, "124 sampled frames play as 243");
+  const one = custom.snapFrameCount(1, valid.map.frames, valid.map.frames.max);
+  const four = custom.snapFrameCount(4, valid.map.frames, valid.map.frames.max);
+  const five = custom.snapFrameCount(5, valid.map.frames, valid.map.frames.max);
+  assert(one === 39 && custom.playedFrameCount(one, valid.map.frames) === 73, "one second samples 39 frames and plays 73");
+  assert(four === 107 && custom.playedFrameCount(four, valid.map.frames) === 209, "four seconds sample 107 frames and play 209");
+  assert(five === 124 && custom.playedFrameCount(five, valid.map.frames) === 243, "five seconds sample 124 frames and play 243");
+  assert(custom.snapFrameCount(10, valid.map.frames, valid.map.frames.max) === 124, "a longer shot stays at 124 sampled frames");
+  assert(/twice the sampled length, minus 5 frames, at 48 fps/.test(custom.defaultsSummary(valid.map)), "the summary names the played length and fps");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(low.changes && /caps the frame count at 22/.test(low.text), "low memory caps the sampled length at 22");
+  assert(valid.map.seed !== null && valid.map.steps !== null && valid.map.cfg === null, "seed and steps are named, and CFG stays unnamed");
+  assert(valid.map.endImage?.optional === true && valid.map.model[0]?.node === "1", "the end still is optional and LoRAs follow the diffusion loader");
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    endImageName: "harbor-end.png",
+    prompt: "integrated_multimodal_description: A lantern over the water.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["5"]?.inputs?.image === "harbor.png", "injection writes the start image");
+  assert(injected["19"]?.inputs?.image === "harbor-end.png", "injection writes the end image");
+  assert(injected["6"]?.inputs?.last_frame?.[0] === "19", "the last frame stays connected");
+  assert(injected["6"]?.inputs?.prompt === "integrated_multimodal_description: A lantern over the water.", "injection writes the prompt");
+  assert(injected["10"]?.inputs?.noise_seed === 4242, "injection writes the seed");
+  assert(injected["6"]?.inputs?.length === 107, "four seconds write 107 sampled frames");
+  assert(injected["14"]?.inputs?.fps === 48, "injection writes 48 fps");
+  assert(injected["6"]?.inputs?.width === 384 && injected["6"]?.inputs?.height === 224, "1920x1080 fits in 384x544");
+  assert(injected["18"]?.inputs?.hff === 0.95 && injected["17"]?.inputs?.model_name === "steppe_h3_video_259M_4step.safetensors", "injection does not rewrite the upscaler");
+  assert(injected["13"]?.inputs?.samples?.[0] === "16" && injected["12"]?.inputs?.samples?.[0] === "18", "audio still goes around the upscaler");
+  const open = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 320,
+    height: 224,
+    lowMemory: false,
+  });
+  assert(!open["19"] && !Object.prototype.hasOwnProperty.call(open["6"]?.inputs ?? {}, "last_frame"), "a shot with no end still drops the end image");
+  assert(open["6"]?.inputs?.first_frame?.[0] === "5" && open["5"]?.inputs?.image === "harbor.png", "the start image stays");
+  assert(open["6"]?.inputs?.width === 320 && open["6"]?.inputs?.height === 224, "a still inside the box is not enlarged");
+  const short = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: true,
+  });
+  assert(short["6"]?.inputs?.length === 22 && short["14"]?.inputs?.fps === 48, "low memory samples 22 frames and still writes 48 fps");
+  assert(custom.playedFrameCount(22, valid.map.frames) === 39, "22 sampled frames still play as 39");
+  assert(short["6"]?.inputs?.width === 384 && short["6"]?.inputs?.height === 224, "low memory does not shrink the box");
+  const stepped = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 8, cfg: 1 });
+  assert(stepped.applied.steps === 8 && stepped.workflow["8"]?.inputs?.steps === 8, "a step override is written on the scheduler");
+  assert(stepped.applied.cfg == null && stepped.notes.some((note) => /CFG 1/.test(note) && /cfg input/.test(note)), "CFG is named and not written");
+  const framesOnly = { ...mapping, frames: { ...(mapping.frames as object) } } as Record<string, unknown>;
+  const bareFrames = framesOnly.frames as Record<string, unknown>;
+  delete bareFrames.playback;
+  const bare = custom.validateCustomGraph(graph, framesOnly);
+  assert(bare.ok && bare.map.frames?.playback === null, `a mapping without playback should validate: ${bare.ok ? "" : bare.errors.join(" | ")}`);
+  if (bare.ok) {
+    const kept = custom.injectCustomWorkflow(bare.nodes, bare.map, {
+      imageName: "harbor.png",
+      prompt: "a lantern",
+      seed: 1,
+      durationSec: 4,
+      width: 384,
+      height: 544,
+      lowMemory: false,
+    });
+    assert(kept["6"]?.inputs?.length === 107 && kept["14"]?.inputs?.fps === 48, "without playback the export fps stays 48");
+    assert(custom.playedFrameCount(107, bare.map.frames!) === 107, "without a length change the played count is the sampled count");
+  }
+  const badScale = custom.validateCustomGraph(graph, {
+    ...mapping,
+    frames: { ...(mapping.frames as object), playback: { node: "14", input: "fps", scale: 1 } },
+  });
+  assert(!badScale.ok, "scale 1 is not a playback change");
+  if (!badScale.ok) {
+    assert(badScale.errors.some((error) => /playback scale/.test(error)), `the scale error is named\n${badScale.errors.join(" | ")}`);
+  }
+  const half = custom.validateCustomGraph(graph, {
+    ...mapping,
+    frames: {
+      ...(mapping.frames as object),
+      playback: { node: "14", input: "fps", scale: 2, lengthScale: 2 },
+    },
+  });
+  assert(!half.ok, "lengthScale without lengthOffset is refused");
+  if (!half.ok) {
+    assert(half.errors.some((error) => /lengthScale and lengthOffset/.test(error)), `the pair error is named\n${half.errors.join(" | ")}`);
+  }
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-h3-steppe.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, unknown>;
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "steppe_h3_video_259M_4step.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("steppe_h3"))?.folder === "models/latent_upscale_models", "the Steppe file is a latent upscale model");
+  assert(slots.find((slot) => slot.filename.startsWith("minimax_h3_fl2va"))?.folder === "models/diffusion_models", "the trunk is a diffusion file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
+  assert(
+    ready.ok,
+    `Steppe H3 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+  const absent = structuredClone(objectInfo);
+  delete absent.SteppeLoadUpscaler;
+  delete absent.SteppeUpscaleLatent;
+  delete absent.LTXVSeparateAVLatent;
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing Steppe nodes block the queue");
+  for (const name of ["SteppeLoadUpscaler", "SteppeUpscaleLatent"]) {
+    const text = missingNodes.missingNodes.find((issue) => issue.classType === name)?.nextStep ?? "";
+    assert(/ComfyUI-Steppe/.test(text) && /1\.4\.0/.test(text) && /custom graph/.test(text), `the install hint names the pack\n${text}`);
+    assert(/does not install nodes/.test(text) && !/Update ComfyUI/.test(text), "a Steppe node is not described as a core ComfyUI update");
+  }
+  const separateText = missingNodes.missingNodes.find((issue) => issue.classType === "LTXVSeparateAVLatent")?.nextStep ?? "";
+  assert(/Update ComfyUI/.test(separateText) && !/ComfyUI-Steppe/.test(separateText), "a missing core node still says to update ComfyUI");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.CLIPLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  bareFiles.SteppeLoadUpscaler.input.required.model_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  assert(fileText.includes("steppe_h3_video_259M_4step.safetensors") && fileText.includes("models/latent_upscale_models"), "the file note names the Steppe weight and folder");
+  assert(fileText.includes("minimax_h3_video_vae_int8_convrot.safetensors") && /does not download weights/.test(fileText), "the file note names the video VAE and does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:minimax-h3-steppe-i2v", missingFiles, {
+    title: "MiniMax H3 Steppe image-to-video (example)",
+    file: "data/workflows/minimax-h3-steppe-i2v.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && fileTable.includes("steppe_h3_video_259M_4step.safetensors"), "the check table fails the missing Steppe weight");
+
+  const steppeData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-h3-steppe-"));
+  const workflowDir = path.join(steppeData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "minimax-h3-steppe-i2v.api.json"), path.join(workflowDir, "minimax-h3-steppe-i2v.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "minimax-h3-steppe-i2v.map.json"), path.join(workflowDir, "minimax-h3-steppe-i2v.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = steppeData;
+  assert(files.listCustomGraphSlugs().includes("minimax-h3-steppe-i2v"), "the slug is listed from data/workflows");
+  const described = files.describeCustomGraph("custom:minimax-h3-steppe-i2v");
+  assert(described?.ok && described.readsPrompt && !described.needsEndImage, "the listed graph reads the prompt and does not require an end still");
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("steppe check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: steppeData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:minimax-h3-steppe-i2v"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when Steppe nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut) && nodeOut.includes("SteppeLoadUpscaler") && nodeOut.includes("ComfyUI-Steppe"), `comfy:check names the pack\n${nodeOut}`);
+    assert(/does not install nodes/.test(nodeOut), "comfy:check does not offer to install nodes");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:minimax-h3-steppe-i2v"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0 && fileOut.includes("steppe_h3_video_259M_4step.safetensors"), `comfy:check names the Steppe weight\n${fileOut}`);
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:minimax-h3-steppe-i2v"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the Steppe H3 fixture\n${passOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(steppeData, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await checkPreflight();
   await checkComfyObjectInfo();
@@ -5817,6 +6110,7 @@ async function main() {
   await checkHunyuan15Example();
   await checkPiH3Example();
   await checkFreeVideoExample();
+  await checkSteppeH3Example();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");

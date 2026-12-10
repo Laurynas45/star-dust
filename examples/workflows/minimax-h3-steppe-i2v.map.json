@@ -1,0 +1,33 @@
+{
+  "name": "MiniMax H3 Steppe image-to-video (example)",
+  "startImage": { "node": "5", "input": "image" },
+  "endImage": { "node": "19", "input": "image", "optional": true },
+  "prompt": { "node": "6", "input": "prompt" },
+  "seed": { "node": "10", "input": "noise_seed" },
+  "steps": { "node": "8", "input": "steps" },
+  "model": [{ "node": "1" }],
+  "frames": {
+    "node": "6",
+    "input": "length",
+    "fps": 24,
+    "rule": "17n+5",
+    "min": 22,
+    "max": 124,
+    "playback": {
+      "node": "14",
+      "input": "fps",
+      "scale": 2,
+      "lengthScale": 2,
+      "lengthOffset": -5
+    }
+  },
+  "size": {
+    "width": { "node": "6", "input": "width" },
+    "height": { "node": "6", "input": "height" },
+    "maxWidth": 384,
+    "maxHeight": 544,
+    "snap": 32
+  },
+  "output": { "node": "15" },
+  "lowMemory": { "maxFrames": 22 }
+}
