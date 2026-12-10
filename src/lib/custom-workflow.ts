@@ -41,6 +41,19 @@ export type FrameRule = {
   offset: number;
 };
 
+/**
+ * Where the played clip's fps is written after the sampled length is counted.
+ * scale multiplies frames.fps. lengthScale and lengthOffset, when both are set,
+ * name the played frame count: lengthScale * sampled length + lengthOffset.
+ */
+export type CustomFramePlayback = {
+  node: string;
+  input: string;
+  scale: number;
+  lengthScale: number | null;
+  lengthOffset: number | null;
+};
+
 export type CustomFrameMap = {
   node: string;
   input: string;
@@ -48,6 +61,8 @@ export type CustomFrameMap = {
   rule: FrameRule | null;
   min: number | null;
   max: number | null;
+  /** Null when the export's fps widget is left as it is. */
+  playback: CustomFramePlayback | null;
 };
 
 export type CustomSizeMap = {
@@ -132,7 +147,8 @@ const MAP_KEYS = [
 
 const BINDING_KEYS = ["node", "input"] as const;
 const MODEL_ENTRY_KEYS = ["node", "output"] as const;
-const FRAME_KEYS = ["node", "input", "fps", "rule", "min", "max"] as const;
+const FRAME_KEYS = ["node", "input", "fps", "rule", "min", "max", "playback"] as const;
+const PLAYBACK_KEYS = ["node", "input", "scale", "lengthScale", "lengthOffset"] as const;
 const SIZE_KEYS = ["width", "height", "maxWidth", "maxHeight", "snap"] as const;
 const LOW_KEYS = ["maxFrames", "maxWidth", "maxHeight"] as const;
 const OUTPUT_KEYS = ["node"] as const;
@@ -210,7 +226,9 @@ export function defaultsSummary(map: CustomGraphMap): string {
     const rule = map.frames.rule ? `, snapped to ${map.frames.rule.text}` : "";
     const floor = map.frames.min != null ? `, at least ${map.frames.min}` : "";
     const cap = map.frames.max != null ? `, capped at ${map.frames.max} frames` : "";
-    parts.push(`Shot seconds become a frame count at ${map.frames.fps} fps${rule}${floor}${cap}`);
+    const played = playbackClause(map.frames);
+    const line = `Shot seconds become a frame count at ${map.frames.fps} fps${rule}${floor}${cap}`;
+    parts.push(played ? `${line}. ${played}` : line);
   } else {
     parts.push("The frame count stays as it is in the export");
   }
@@ -449,6 +467,22 @@ export function snapFrameCount(durationSec: number, frames: CustomFrameMap, cap:
   return length;
 }
 
+/** fps written to the playback input. Null when the mapping does not name one. */
+export function playbackFps(frames: CustomFrameMap): number | null {
+  if (!frames.playback) return null;
+  return frames.fps * frames.playback.scale;
+}
+
+/**
+ * Frame count after a temporal change named on the mapping.
+ * The sampled length is returned when playback does not name a length change.
+ */
+export function playedFrameCount(sampled: number, frames: CustomFrameMap): number {
+  const play = frames.playback;
+  if (!play || play.lengthScale == null || play.lengthOffset == null) return sampled;
+  return play.lengthScale * sampled + play.lengthOffset;
+}
+
 /** Fit a still inside the box. A still that is already inside is not enlarged. Sides snap. */
 export function fitInsideBox(
   width: number,
@@ -498,7 +532,10 @@ export function injectCustomWorkflow(nodes: ApiGraph, map: CustomGraphMap, opts:
   if (map.prompt) writeBinding(next, map.prompt, opts.prompt);
   if (map.seed) writeBinding(next, map.seed, opts.seed);
   if (map.frames) {
-    writeBinding(next, map.frames, snapFrameCount(opts.durationSec, map.frames, frameCap(map, opts.lowMemory)));
+    const count = snapFrameCount(opts.durationSec, map.frames, frameCap(map, opts.lowMemory));
+    writeBinding(next, map.frames, count);
+    const rate = playbackFps(map.frames);
+    if (map.frames.playback && rate != null) writeBinding(next, map.frames.playback, rate);
   }
   const limits = sizeLimits(map, opts.lowMemory);
   if (map.size && limits) {
@@ -634,6 +671,7 @@ function readMap(
   pushBinding(bindings, "cfg", cfg);
   pushBinding(bindings, "endImage", endImage);
   if (frames.binding) bindings.push(frames.binding);
+  if (frames.playbackBinding) bindings.push(frames.playbackBinding);
   if (size.width) bindings.push({ label: "size.width", node: size.width.node, input: size.width.input });
   if (size.height) bindings.push({ label: "size.height", node: size.height.node, input: size.height.input });
   if (output) bindings.push({ label: "output", node: output.node, input: null });
@@ -842,7 +880,12 @@ function readOutput(value: unknown, errors: string[]): { node: string } | null {
 function readFrames(
   value: unknown,
   errors: string[]
-): { ok: boolean; value: CustomFrameMap | null; binding: ParsedBinding | null } {
+): {
+  ok: boolean;
+  value: CustomFrameMap | null;
+  binding: ParsedBinding | null;
+  playbackBinding?: ParsedBinding | null;
+} {
   if (value === undefined) return { ok: true, value: null, binding: null };
   if (!isRecord(value)) {
     errors.push("frames must be an object with node, input, and fps.");
@@ -851,6 +894,7 @@ function readFrames(
   pushUnknown(value, FRAME_KEYS, "frames", errors);
   const node = readId(value.node, "frames node", errors);
   const input = readId(value.input, "frames input", errors);
+  const playback = readPlayback(value.playback, errors);
   if (typeof value.fps !== "number" || !Number.isFinite(value.fps) || value.fps <= 0 || value.fps > 240) {
     errors.push("frames fps must be a number greater than 0 and at most 240.");
   }
@@ -879,18 +923,150 @@ function readFrames(
   }
   const fpsOk = typeof value.fps === "number" && Number.isFinite(value.fps) && value.fps > 0 && value.fps <= 240;
   const binding = node && input ? { label: "frames", node, input } : null;
-  if (!node || !input || !fpsOk || min === undefined || max === undefined) {
-    return { ok: false, value: null, binding };
+  const rateOk = playbackRateOk(value.fps, playback.value, fpsOk, errors);
+  const lengthOk = playbackLengthOk(playback.value, rule, min, max, value.rule, errors);
+  const failed =
+    !node ||
+    !input ||
+    !fpsOk ||
+    !playback.ok ||
+    !rateOk ||
+    !lengthOk ||
+    min === undefined ||
+    max === undefined ||
+    (value.rule !== undefined && rule === null) ||
+    (min != null && max != null && min > max) ||
+    (rule != null && min != null && max != null && !ruleFits(rule, min, max)) ||
+    (rule != null && max != null && min == null && !ruleFits(rule, 1, max));
+  if (failed || min === undefined || max === undefined || !node || !input) {
+    return { ok: false, value: null, binding, playbackBinding: playback.binding };
   }
-  if (value.rule !== undefined && rule === null) return { ok: false, value: null, binding };
-  if (min != null && max != null && min > max) return { ok: false, value: null, binding };
-  if (rule && min != null && max != null && !ruleFits(rule, min, max)) return { ok: false, value: null, binding };
-  if (rule && max != null && min == null && !ruleFits(rule, 1, max)) return { ok: false, value: null, binding };
   return {
     ok: true,
-    value: { node, input, fps: value.fps as number, rule, min, max },
+    value: { node, input, fps: value.fps as number, rule, min, max, playback: playback.value },
+    binding,
+    playbackBinding: playback.binding,
+  };
+}
+
+function playbackRateOk(fps: unknown, playback: CustomFramePlayback | null, fpsOk: boolean, errors: string[]): boolean {
+  if (!playback || !fpsOk || typeof fps !== "number") return true;
+  const rate = fps * playback.scale;
+  if (rate >= 1 && rate <= 240) return true;
+  errors.push(`frames playback writes ${rate} fps. Playback fps has to be from 1 to 240.`);
+  return false;
+}
+
+function playbackLengthOk(
+  playback: CustomFramePlayback | null,
+  rule: FrameRule | null,
+  min: number | null | undefined,
+  max: number | null | undefined,
+  ruleValue: unknown,
+  errors: string[]
+): boolean {
+  if (!playback || playback.lengthScale == null || playback.lengthOffset == null) return true;
+  if (ruleValue !== undefined && rule === null) return true;
+  if (min === undefined || max === undefined) return true;
+  const floor = min ?? 1;
+  const low = alignUp(floor, rule, floor);
+  let ok = true;
+  if (playedLength(low, playback.lengthScale, playback.lengthOffset) < 1) {
+    errors.push(
+      `frames playback turns a sampled length of ${low} into fewer than 1 frame. The played count has to stay at least 1.`
+    );
+    ok = false;
+  }
+  if (max != null) {
+    const high = alignDown(max, rule);
+    if (high >= 1 && playedLength(high, playback.lengthScale, playback.lengthOffset) < 1) {
+      errors.push(
+        `frames playback turns a sampled length of ${high} into fewer than 1 frame. The played count has to stay at least 1.`
+      );
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+function playedLength(sampled: number, scale: number, offset: number): number {
+  return scale * sampled + offset;
+}
+
+function readPlayback(
+  value: unknown,
+  errors: string[]
+): { ok: boolean; value: CustomFramePlayback | null; binding: ParsedBinding | null } {
+  if (value === undefined) return { ok: true, value: null, binding: null };
+  if (!isRecord(value)) {
+    errors.push('frames playback must be { "node", "input", "scale" }, or omit it.');
+    return { ok: false, value: null, binding: null };
+  }
+  pushUnknown(value, PLAYBACK_KEYS, "frames playback", errors);
+  const node = readId(value.node, "frames playback node", errors);
+  const input = readId(value.input, "frames playback input", errors);
+  const binding = node && input ? { label: "frames playback", node, input } : null;
+  if (typeof value.scale !== "number" || !Number.isInteger(value.scale) || value.scale < 2 || value.scale > 8) {
+    errors.push("frames playback scale must be a whole number from 2 to 8. Omit playback when the export's fps should stay.");
+  }
+  const scaleOk = typeof value.scale === "number" && Number.isInteger(value.scale) && value.scale >= 2 && value.scale <= 8;
+  const lengthScale = readPlaybackLengthScale(value.lengthScale, errors);
+  const lengthOffset = readPlaybackLengthOffset(value.lengthOffset, errors);
+  const scaleSet = value.lengthScale !== undefined;
+  const offsetSet = value.lengthOffset !== undefined;
+  if (scaleSet !== offsetSet) {
+    errors.push("frames playback lengthScale and lengthOffset name the played frame count. Set both, or omit both.");
+  }
+  if (!node || !input || !scaleOk || lengthScale === undefined || lengthOffset === undefined || scaleSet !== offsetSet) {
+    return { ok: false, value: null, binding };
+  }
+  return {
+    ok: true,
+    value: {
+      node,
+      input,
+      scale: value.scale as number,
+      lengthScale: lengthScale,
+      lengthOffset: lengthOffset,
+    },
     binding,
   };
+}
+
+function readPlaybackLengthScale(value: unknown, errors: string[]): number | null | undefined {
+  if (value === undefined) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 8) {
+    errors.push("frames playback lengthScale must be a whole number from 1 to 8.");
+    return undefined;
+  }
+  return value;
+}
+
+function readPlaybackLengthOffset(value: unknown, errors: string[]): number | null | undefined {
+  if (value === undefined) return null;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < -64 || value > 64) {
+    errors.push("frames playback lengthOffset must be a whole number from -64 to 64.");
+    return undefined;
+  }
+  return value;
+}
+
+function playbackClause(frames: CustomFrameMap): string | null {
+  const play = frames.playback;
+  if (!play) return null;
+  const rate = frames.fps * play.scale;
+  const shown = Number.isInteger(rate) ? String(rate) : String(rate);
+  if (play.lengthScale == null || play.lengthOffset == null) return `Playback fps is written at ${shown}`;
+  return `That count is sampled, then played as ${lengthChangeText(play.lengthScale, play.lengthOffset)}, at ${shown} fps`;
+}
+
+function lengthChangeText(scale: number, offset: number): string {
+  const times = scale === 2 ? "twice the sampled length" : `${scale} times the sampled length`;
+  if (offset === 0) return times;
+  const n = Math.abs(offset);
+  const frames = n === 1 ? "frame" : "frames";
+  if (offset < 0) return `${times}, minus ${n} ${frames}`;
+  return `${times}, plus ${n} ${frames}`;
 }
 
 function readSize(value: unknown, errors: string[]): {

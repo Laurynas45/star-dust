@@ -1,0 +1,222 @@
+{
+  "UNETLoader": {
+    "input": {
+      "required": {
+        "unet_name": [["minimax_h3_fl2va_pruned_int8_convrot.safetensors"], {}],
+        "weight_dtype": [["default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2"], {}]
+      }
+    },
+    "output": ["MODEL"],
+    "name": "UNETLoader",
+    "output_node": false
+  },
+  "CLIPLoader": {
+    "input": {
+      "required": {
+        "clip_name": [["qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"], {}],
+        "type": [["stable_diffusion", "wan", "minimax", "ltxv"], {}]
+      },
+      "optional": {
+        "device": [["default", "cpu"], {}]
+      }
+    },
+    "output": ["CLIP"],
+    "name": "CLIPLoader",
+    "output_node": false
+  },
+  "VAELoader": {
+    "input": {
+      "required": {
+        "vae_name": [["minimax_h3_video_vae_int8_convrot.safetensors", "minimax_h3_audio_vae_fp32.safetensors"], {}]
+      }
+    },
+    "output": ["VAE"],
+    "name": "VAELoader",
+    "output_node": false
+  },
+  "LoadImage": {
+    "input": {
+      "required": {
+        "image": [["example.png", "example-end.png"], { "image_upload": true }]
+      }
+    },
+    "output": ["IMAGE", "MASK"],
+    "name": "LoadImage",
+    "output_node": false
+  },
+  "MiniMaxH3ImageToVideo": {
+    "input": {
+      "required": {
+        "clip": ["CLIP", {}],
+        "vae": ["VAE", {}],
+        "prompt": ["STRING", { "multiline": true }],
+        "width": ["INT", { "default": 1344, "min": 32, "max": 16384, "step": 32 }],
+        "height": ["INT", { "default": 768, "min": 32, "max": 16384, "step": 32 }],
+        "length": ["INT", { "default": 124, "min": 5, "max": 3600, "step": 17 }]
+      },
+      "optional": {
+        "first_frame": ["IMAGE", {}],
+        "last_frame": ["IMAGE", {}]
+      }
+    },
+    "output": ["CONDITIONING", "LATENT"],
+    "name": "MiniMaxH3ImageToVideo",
+    "output_node": false
+  },
+  "KSamplerSelect": {
+    "input": {
+      "required": {
+        "sampler_name": [["euler", "res_multistep"], {}]
+      }
+    },
+    "output": ["SAMPLER"],
+    "name": "KSamplerSelect",
+    "output_node": false
+  },
+  "BasicScheduler": {
+    "input": {
+      "required": {
+        "model": ["MODEL", {}],
+        "scheduler": [["simple", "normal"], {}],
+        "steps": ["INT", { "default": 20, "min": 1, "max": 10000 }],
+        "denoise": ["FLOAT", { "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01 }]
+      }
+    },
+    "output": ["SIGMAS"],
+    "name": "BasicScheduler",
+    "output_node": false
+  },
+  "BasicGuider": {
+    "input": {
+      "required": {
+        "model": ["MODEL", {}],
+        "conditioning": ["CONDITIONING", {}]
+      }
+    },
+    "output": ["GUIDER"],
+    "name": "BasicGuider",
+    "output_node": false
+  },
+  "RandomNoise": {
+    "input": {
+      "required": {
+        "noise_seed": ["INT", { "default": 0, "min": 0, "max": 18446744073709551615 }]
+      }
+    },
+    "output": ["NOISE"],
+    "name": "RandomNoise",
+    "output_node": false
+  },
+  "SamplerCustomAdvanced": {
+    "input": {
+      "required": {
+        "noise": ["NOISE", {}],
+        "guider": ["GUIDER", {}],
+        "sampler": ["SAMPLER", {}],
+        "sigmas": ["SIGMAS", {}],
+        "latent_image": ["LATENT", {}]
+      }
+    },
+    "output": ["LATENT", "LATENT"],
+    "name": "SamplerCustomAdvanced",
+    "output_node": false
+  },
+  "LTXVSeparateAVLatent": {
+    "input": {
+      "required": {
+        "av_latent": ["LATENT", {}]
+      }
+    },
+    "output": ["LATENT", "LATENT"],
+    "name": "LTXVSeparateAVLatent",
+    "output_node": false
+  },
+  "SteppeLoadUpscaler": {
+    "input": {
+      "required": {
+        "model_name": [["steppe_h3_video_259M_4step.safetensors", "steppe_h3_video_259M_base.safetensors"], {}],
+        "dtype": [["auto", "bfloat16", "float32"], {}],
+        "compile": ["BOOLEAN", { "default": false }]
+      },
+      "optional": {
+        "h3_tiling": [["auto", "tiled", "full"], { "default": "auto" }]
+      }
+    },
+    "output": ["STEPPE_UPSCALER"],
+    "name": "SteppeLoadUpscaler",
+    "output_node": false
+  },
+  "SteppeUpscaleLatent": {
+    "input": {
+      "required": {
+        "upscaler": ["STEPPE_UPSCALER", {}],
+        "latent": ["LATENT", {}],
+        "spatial": ["BOOLEAN", { "default": true }],
+        "temporal": ["BOOLEAN", { "default": false }],
+        "hff": ["FLOAT", { "default": -1.0, "min": -1.0, "max": 1.0, "step": 0.01 }],
+        "guidance": ["FLOAT", { "default": 1.0, "min": 1.0, "max": 30.0, "step": 0.1 }],
+        "steps": ["INT", { "default": 0, "min": 0, "max": 200 }],
+        "seed": ["INT", { "default": 0, "min": 0, "max": 18446744073709551615 }]
+      }
+    },
+    "output": ["LATENT"],
+    "name": "SteppeUpscaleLatent",
+    "output_node": false
+  },
+  "VAEDecode": {
+    "input": {
+      "required": {
+        "samples": ["LATENT", {}],
+        "vae": ["VAE", {}]
+      }
+    },
+    "output": ["IMAGE"],
+    "name": "VAEDecode",
+    "output_node": false
+  },
+  "VAEDecodeAudio": {
+    "input": {
+      "required": {
+        "samples": ["LATENT", {}],
+        "vae": ["VAE", {}]
+      }
+    },
+    "output": ["AUDIO"],
+    "name": "VAEDecodeAudio",
+    "output_node": false
+  },
+  "CreateVideo": {
+    "input": {
+      "required": {
+        "images": ["IMAGE", {}],
+        "fps": ["FLOAT", { "default": 30.0, "min": 1.0, "max": 120.0, "step": 1.0 }]
+      },
+      "optional": {
+        "audio": ["AUDIO", {}],
+        "bit_depth": [["auto", 8, 10], {}],
+        "color_space": [["sRGB", "HDR", "HDR PQ"], {}],
+        "chroma_subsampling": [["auto", "444", "422", "420", "none"], {}],
+        "codec": [["none", "auto", "h264"], {}]
+      }
+    },
+    "output": ["VIDEO"],
+    "name": "CreateVideo",
+    "output_node": false
+  },
+  "SaveVideo": {
+    "input": {
+      "required": {
+        "video": ["VIDEO", {}],
+        "filename_prefix": ["STRING", { "default": "video/ComfyUI" }],
+        "format": [["auto", "mp4", "mkv", "webm", "mov"], {}]
+      },
+      "optional": {
+        "format.codec": [["auto", "h264", "av1", "prores"], {}],
+        "codec": [["auto", "h264", "av1", "prores"], {}]
+      }
+    },
+    "output": ["VIDEO"],
+    "name": "SaveVideo",
+    "output_node": true
+  }
+}

@@ -1059,6 +1059,9 @@ export const COMFY_CHECK_WORKFLOW_FLAGS = [
 const FREEVIDEO_HINT =
   "From the ComfyUI custom_nodes directory, run cd ComfyUI/custom_nodes && git clone https://github.com/FlashML-org/FreeVideo.git and restart ComfyUI.";
 
+const STEPPE_HINT =
+  "Install ComfyUI-Steppe 1.4.0 or later. From the ComfyUI custom_nodes directory, run git clone https://github.com/TensorForger/ComfyUI-Steppe and restart ComfyUI. H3 video upscaling needs that version or later.";
+
 const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
   "pi-Flow Scheduler": {
     pack: "ComfyUI-piFlow",
@@ -1075,6 +1078,14 @@ const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
   FreeVideoMedia: {
     pack: "FreeVideo",
     hint: FREEVIDEO_HINT,
+  },
+  SteppeLoadUpscaler: {
+    pack: "ComfyUI-Steppe",
+    hint: STEPPE_HINT,
+  },
+  SteppeUpscaleLatent: {
+    pack: "ComfyUI-Steppe",
+    hint: STEPPE_HINT,
   },
 };
 
@@ -1107,7 +1118,7 @@ function folderForLiteral(classType: string, input: string): string | null {
   // DualCLIPLoader names two text-encoder files. clip_name stays the single-file loaders.
   if ((input === "clip_name1" || input === "clip_name2") && classType === "DualCLIPLoader") return TEXT_ENCODERS;
   if (input === "model_name") {
-    if (classType === "LatentUpscaleModelLoader") return LATENT_UPSCALE;
+    if (classType === "LatentUpscaleModelLoader" || classType === "SteppeLoadUpscaler") return LATENT_UPSCALE;
     if (classType === "UpscaleModelLoader") return UPSCALE;
     return DIFFUSION;
   }
