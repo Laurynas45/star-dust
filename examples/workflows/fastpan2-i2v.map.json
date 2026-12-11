@@ -1,0 +1,25 @@
+{
+  "name": "FastPAN2 image-to-video (example)",
+  "startImage": { "node": "5", "input": "image" },
+  "prompt": { "node": "6", "input": "value" },
+  "seed": { "node": "17", "input": "seed" },
+  "steps": { "node": "17", "input": "steps" },
+  "cfg": { "node": "17", "input": "cfg" },
+  "frames": {
+    "node": "16",
+    "input": "length",
+    "fps": 24,
+    "rule": "4n+1",
+    "min": 5,
+    "max": 481
+  },
+  "size": {
+    "width": { "node": "16", "input": "width" },
+    "height": { "node": "16", "input": "height" },
+    "maxWidth": 1248,
+    "maxHeight": 800,
+    "snap": 32
+  },
+  "model": [{ "node": "1" }],
+  "output": { "node": "20" }
+}
