@@ -6101,12 +6101,294 @@ async function checkSteppeH3Example() {
   }
 }
 
+async function checkFastPan2Example() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const loras = await import("../src/lib/loras");
+  const graphLib = await import("../src/lib/lora-graph");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "fastpan2-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "fastpan2-i2v.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the FastPAN2 example is an API export");
+  assert(Object.keys(graph).length === 24, `FastPAN2 example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "UNETLoader",
+    "BlockSparseAttention",
+    "CLIPLoader",
+    "VAELoader",
+    "PrimitiveStringMultiline",
+    "PrimitiveFloat",
+    "TextGenerateV2",
+    "RegexReplace",
+    "RegexExtract",
+    "PreviewAny",
+    "StringFormat",
+    "CLIPTextEncode",
+    "LoadImage",
+    "Wan22ImageToVideoLatent",
+    "KSampler",
+    "VAEDecode",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `FastPAN2 example includes ${name}`);
+  }
+  assert(classes.size === 18, `FastPAN2 example class count ${classes.size}`);
+  assert(!classes.has("MarkdownNote") && !classes.has("ComfyMathExpression"), "the example leaves out notes and the math expression");
+  assert(graph["1"]?.inputs?.unet_name === "fastpan2_int8_convrot.safetensors", "the diffusion file is the FastPAN2 int8 checkpoint");
+  assert(graph["3"]?.inputs?.clip_name === "qwen3.5_9b_int8_convrot.safetensors" && graph["3"]?.inputs?.type === "pan2", "the video text encoder is the int8 Qwen3.5-9B file");
+  assert(graph["24"]?.inputs?.clip_name === "qwen3.8_27b_w4a8.safetensors" && graph["24"]?.inputs?.type === "stable_diffusion", "the caption model is the Qwen3.8-27B file");
+  assert(graph["4"]?.inputs?.vae_name === "wan2.2_vae.safetensors", "the VAE is the Wan 2.2 file");
+  assert(graph["5"]?.inputs?.image === "star-dust-start.png", "the start image is the shared placeholder");
+  assert(graph["2"]?.inputs?.selection === "vsa" && graph["2"]?.inputs?.["selection.keep_percent"] === 10, "sparse attention is vsa at 10 percent");
+  assert(graph["2"]?.inputs?.model?.[0] === "1", "sparse attention reads the diffusion loader");
+  assert(graph["7"]?.inputs?.value === 5, "the rewriter duration stays 5 seconds");
+  assert(graph["26"]?.inputs?.["f_string"] === "{a}\n\nduration_sec: {b:g}", "the rewriter request names duration_sec");
+  assert(graph["26"]?.inputs?.["values.a"]?.[0] === "6" && graph["26"]?.inputs?.["values.b"]?.[0] === "7", "the request reads the action text and the duration");
+  assert(graph["10"]?.inputs?.prompt?.[0] === "26" && graph["10"]?.inputs?.system_prompt?.[0] === "9", "TextGenerateV2 reads the request and the policy");
+  assert(graph["10"]?.inputs?.clip?.[0] === "24" && graph["10"]?.inputs?.["images.image1"]?.[0] === "5", "the caption model sees the start image");
+  assert(graph["44:37"]?.inputs?.string?.[0] === "10", "the extractor starts from the generated text");
+  assert(graph["44:38"]?.inputs?.string?.[0] === "44:37" && graph["44:38"]?.class_type === "RegexExtract", "the subgraph id is the API export's parent:inner id");
+  assert(graph["44:39"]?.inputs?.string?.[0] === "44:38" && graph["44:40"]?.inputs?.string?.[0] === "44:39", "the caption chain is trim, extract, unescape, then normalize");
+  assert(graph["41"]?.inputs?.source?.[0] === "44:40" && graph["12"]?.inputs?.text?.[0] === "41", "PreviewAny passes the caption to the positive encode");
+  assert(graph["14"]?.inputs?.["values.a"]?.[0] === "7" && (String(graph["14"]?.inputs?.["f_string"]).match(/\{a:g\}/g) || []).length === 3, "the negative template fills three ranges from the duration");
+  assert(graph["16"]?.inputs?.width === 1248 && graph["16"]?.inputs?.height === 800 && graph["16"]?.inputs?.length === 121, "the export is 1248x800 and 121 frames");
+  assert(typeof graph["16"]?.inputs?.length === "number", "length is a value, not a wire");
+  assert(graph["17"]?.inputs?.seed === 43 && graph["17"]?.inputs?.steps === 8 && graph["17"]?.inputs?.cfg === 1, "the sampler is 8 steps at CFG 1");
+  assert(graph["17"]?.inputs?.sampler_name === "euler" && graph["17"]?.inputs?.scheduler === "simple" && graph["17"]?.inputs?.model?.[0] === "2", "KSampler is euler/simple on the sparse model");
+  assert(graph["19"]?.inputs?.fps === 24 && graph["20"]?.class_type === "SaveVideo", "CreateVideo stays at 24 fps and SaveVideo is the output");
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `FastPAN2 mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "1" && valid.map.model[0]?.output === 0,
+    "FastPAN2 names UNETLoader node 1"
+  );
+  assert(graph["1"]?.class_type === "UNETLoader", "FastPAN2 node 1 is UNETLoader");
+  assert(loras.workflowLoadsLoras("custom:fastpan2-i2v", valid.map.model), "a named model loads LoRAs");
+  assert(valid.map.prompt?.node === "6" && valid.map.prompt.input === "value", "the prompt is the action text");
+  assert(valid.map.seed !== null && valid.map.steps !== null && valid.map.cfg !== null, "seed, steps, and CFG are named");
+  assert(valid.map.negativePrompt === null && valid.map.endImage === null && valid.map.lowMemory === null, "the negative is not a writable field, and there is no end image or low-memory cap");
+  assert(valid.map.frames?.node === "16" && valid.map.frames.input === "length", "frames write the latent length");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "4n+1", "frames use 24 fps and 4n+1");
+  assert(valid.map.frames?.min === 5 && valid.map.frames.max === 481, "frame bounds follow the latent minimum and the 20 second cap");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 25, "one second becomes 25 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 97, "four seconds become 97 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.frames!.max) === 121, "five seconds become 121 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 241, "ten seconds become 241 frames");
+  assert(custom.snapFrameCount(20, valid.map.frames!, valid.map.frames!.max) === 481, "twenty seconds become 481 frames");
+  assert(custom.snapFrameCount(30, valid.map.frames!, valid.map.frames!.max) === 481, "a longer shot stays at 481 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(!low.changes && /does nothing/.test(low.text), "low memory does nothing for this mapping");
+  const durationBefore = graph["7"]?.inputs?.value;
+  const negativeBefore = graph["14"]?.inputs?.["f_string"];
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "The lantern swings once over the water.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["5"]?.inputs?.image === "harbor.png", "FastPAN2 injection writes the start image");
+  assert(injected["6"]?.inputs?.value === "The lantern swings once over the water.", "FastPAN2 injection writes the action text");
+  assert(injected["7"]?.inputs?.value === durationBefore, "the rewriter duration stays 5 seconds");
+  assert(injected["26"]?.inputs?.["values.b"]?.[0] === "7", "the rewriter still reads that duration");
+  assert(injected["14"]?.inputs?.["f_string"] === negativeBefore, "the negative template stays");
+  assert(injected["17"]?.inputs?.seed === 4242, "FastPAN2 injection writes the seed");
+  assert(injected["16"]?.inputs?.length === 97, "four seconds write 97 frames");
+  assert(injected["16"]?.inputs?.width === 1248 && injected["16"]?.inputs?.height === 704, "1920x1080 fits in 1248x800");
+  assert(injected["16"]?.inputs?.batch_size === 1, "batch size stays 1");
+  assert(injected["17"]?.inputs?.steps === 8 && injected["17"]?.inputs?.cfg === 1, "steps and CFG stay at the export until an override");
+  assert(injected["19"]?.inputs?.fps === 24, "CreateVideo fps stays 24");
+  assert(injected["1"]?.inputs?.unet_name === "fastpan2_int8_convrot.safetensors", "injection does not rewrite the checkpoint");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 640,
+    height: 480,
+    lowMemory: true,
+  });
+  assert(small["16"]?.inputs?.width === 640 && small["16"]?.inputs?.height === 480, "a still inside the box is not enlarged");
+  assert(small["16"]?.inputs?.length === 97 && small["7"]?.inputs?.value === 5, "low memory does not change the frame count or the rewriter duration");
+  const snapped = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1000,
+    height: 600,
+    lowMemory: false,
+  });
+  assert(snapped["16"]?.inputs?.width === 992 && snapped["16"]?.inputs?.height === 608, "sides snap to 32");
+  const overridden = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 12, cfg: 1.5 });
+  assert(overridden.applied.steps === 12 && overridden.applied.cfg === 1.5, "a step count and CFG are written");
+  assert(overridden.workflow["17"]?.inputs?.steps === 12 && overridden.workflow["17"]?.inputs?.cfg === 1.5, "KSampler receives the override");
+  assert(overridden.notes.length === 0, "a named override does not add a skipped-input note");
+  const withLora = graphLib.injectModelLoras(valid.nodes, [{ name: "example.safetensors", strength: 0.8 }], valid.map.model);
+  assert(withLora["lora_1_1"]?.inputs?.model?.[0] === "1" && withLora["lora_1_1"]?.inputs?.lora_name === "example.safetensors", "a LoRA list is inserted after UNETLoader");
+  assert(withLora["2"]?.inputs?.model?.[0] === "lora_1_1" && withLora["17"]?.inputs?.model?.[0] === "2", "sparse attention reads the LoRA chain and KSampler still reads sparse attention");
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-fastpan2.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, unknown>;
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "fastpan2_int8_convrot.safetensors",
+    "qwen3.5_9b_int8_convrot.safetensors",
+    "qwen3.8_27b_w4a8.safetensors",
+    "wan2.2_vae.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("fastpan2_int8"))?.folder === "models/diffusion_models", "the checkpoint is a diffusion file");
+  assert(slots.find((slot) => slot.filename.startsWith("qwen3.5_9b"))?.folder === "models/text_encoders", "the video text encoder is a text-encoder file");
+  assert(slots.find((slot) => slot.filename.startsWith("qwen3.8_27b"))?.folder === "models/text_encoders", "the caption model is a text-encoder file");
+  assert(slots.find((slot) => slot.filename === "wan2.2_vae.safetensors")?.folder === "models/vae", "the VAE is a VAE file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
+  assert(
+    ready.ok,
+    `FastPAN2 fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+
+  const absent = structuredClone(objectInfo);
+  for (const key of ["BlockSparseAttention", "TextGenerateV2"]) {
+    delete absent[key];
+  }
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  const nodeText = missingNodes.missingNodes.map((issue) => issue.nextStep).join("\n");
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing FastPAN2 core nodes block the queue");
+  assert(nodeText.includes("BlockSparseAttention") && nodeText.includes("TextGenerateV2"), `missing-node text names both nodes\n${nodeText}`);
+  assert(/does not install nodes/.test(nodeText) && /Update ComfyUI/.test(nodeText), "a missing core node says to update ComfyUI and does not offer to install it");
+  assert(!/VAEDecode/.test(nodeText) && !/LoadImage/.test(nodeText), "core nodes that the fixture still lists are not missing");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.CLIPLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  for (const filename of [
+    "fastpan2_int8_convrot.safetensors",
+    "qwen3.5_9b_int8_convrot.safetensors",
+    "qwen3.8_27b_w4a8.safetensors",
+    "wan2.2_vae.safetensors",
+  ]) {
+    assert(fileText.includes(filename), `missing-file text names ${filename}`);
+  }
+  assert(fileText.includes("models/diffusion_models") && fileText.includes("models/text_encoders") && fileText.includes("models/vae"), "the file note names the three folders");
+  assert(/does not download weights/.test(fileText), "the file note does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:fastpan2-i2v", missingFiles, {
+    title: "FastPAN2 image-to-video (example)",
+    file: "data/workflows/fastpan2-i2v.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && /MISSING/.test(fileTable), "the check table fails the missing weights");
+  assert(fileTable.includes("fastpan2_int8_convrot.safetensors") && fileTable.includes("qwen3.8_27b_w4a8.safetensors"), "the weight table names the checkpoint and the caption model");
+
+  const fastData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-fastpan2-"));
+  const workflowDir = path.join(fastData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "fastpan2-i2v.api.json"), path.join(workflowDir, "fastpan2-i2v.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "fastpan2-i2v.map.json"), path.join(workflowDir, "fastpan2-i2v.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = fastData;
+  assert(files.listCustomGraphSlugs().includes("fastpan2-i2v"), "the slug is listed from data/workflows");
+  const described = files.describeCustomGraph("custom:fastpan2-i2v");
+  assert(
+    described.ok && described.readsPrompt && described.loadsLoras && described.sendsSteps && described.sendsCfg && described.outputNode === "20",
+    "the loaded graph reads the prompt, writes steps and CFG, loads LoRAs, and saves from node 20"
+  );
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("fastpan2 check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: fastData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:fastpan2-i2v"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when FastPAN2 nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing FastPAN2 nodes");
+    assert(nodeOut.includes("BlockSparseAttention") && nodeOut.includes("TextGenerateV2"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(/does not install nodes/.test(nodeOut), "comfy:check does not offer to install nodes");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:fastpan2-i2v"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0, `comfy:check should fail when FastPAN2 weights are missing\n${fileOut}`);
+    assert(/Result: fail/.test(fileOut) && fileOut.includes("fastpan2_int8_convrot.safetensors"), `comfy:check names the checkpoint\n${fileOut}`);
+    assert(fileOut.includes("qwen3.8_27b_w4a8.safetensors") && fileOut.includes("wan2.2_vae.safetensors"), "comfy:check names the caption model and the VAE");
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download FastPAN2 weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:fastpan2-i2v"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the FastPAN2 fixture\n${passOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(fastData, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await checkPreflight();
   await checkComfyObjectInfo();
   await checkCustomGraphs();
   await checkVimooExample();
   await checkPan2Example();
+  await checkFastPan2Example();
   await checkHunyuan15Example();
   await checkPiH3Example();
   await checkFreeVideoExample();
