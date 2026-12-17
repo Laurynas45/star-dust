@@ -80,6 +80,7 @@ import {
   SeamFadeUnit,
   SeamMode,
   Shot,
+  SparseAttentionMode,
   chainFramePhrase,
   chainTrimChoiceLabel,
   effectivePrompt,
@@ -286,6 +287,7 @@ export default function ProjectStudioPage() {
   const [shotWorkflow, setShotWorkflow] = useState("");
   const [shotLowMemory, setShotLowMemory] = useState("");
   const [shotGeneratedAudio, setShotGeneratedAudio] = useState("");
+  const [shotSparse, setShotSparse] = useState("");
   const [chainNew, setChainNew] = useState(false);
   const [chainBackNew, setChainBackNew] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
@@ -630,6 +632,7 @@ export default function ProjectStudioPage() {
       if (shotWorkflow) form.set("comfyuiWorkflow", shotWorkflow);
       if (shotLowMemory) form.set("comfyLowMemory", shotLowMemory);
       if (shotGeneratedAudio) form.set("generatedAudio", shotGeneratedAudio === "1" ? "true" : "false");
+      if (shotSparse === "off" || shotSparse === "spark") form.set("sparseAttention", shotSparse);
       if (chainNew) {
         form.set("chainFromPrevious", "1");
         form.set("chainFrameBack", String(chainBackNew));
@@ -643,6 +646,7 @@ export default function ProjectStudioPage() {
       setShotWorkflow("");
       setShotLowMemory("");
       setShotGeneratedAudio("");
+      setShotSparse("");
       setChainNew(false);
       setChainBackNew(0);
       await load();
@@ -908,6 +912,7 @@ export default function ProjectStudioPage() {
     loras?: LoraRef[];
     steps?: number | null;
     cfg?: number | null;
+    sparseAttention?: SparseAttentionMode | null;
   }) {
     const res = await fetch(`/api/projects/${projectId}`, {
       method: "PATCH",
@@ -944,6 +949,7 @@ export default function ProjectStudioPage() {
       loras?: LoraRef[] | null;
       steps?: number | null;
       cfg?: number | null;
+      sparseAttention?: SparseAttentionMode | null;
     }
   ) {
     const res = await fetch(`/api/projects/${projectId}/shots/${shotId}`, {
@@ -1662,6 +1668,11 @@ export default function ProjectStudioPage() {
               enabled={ltxGraphSupportsGeneratedAudio(projectChoice.workflow)}
               onChange={(generatedAudio) => void saveProjectPatch({ generatedAudio })}
             />
+            <SparseAttentionField
+              value={project.sparseAttention === "spark" ? "spark" : "off"}
+              inheritLabel=""
+              onChange={(sparseAttention) => void saveProjectPatch({ sparseAttention: sparseAttention ?? "off" })}
+            />
           </div>
           {projectChoice.workflow === "wan-flf" && (
             <p className="mt-2 text-xs leading-relaxed text-sky-50/90">
@@ -1935,6 +1946,11 @@ export default function ProjectStudioPage() {
                   isComfyGraphId(shotWorkflow) ? shotWorkflow : projectChoice.workflow
                 )}
                 onChange={(value) => setShotGeneratedAudio(value == null ? "" : value ? "1" : "0")}
+              />
+              <SparseAttentionField
+                value={shotSparse === "spark" || shotSparse === "off" ? shotSparse : null}
+                inheritLabel={`Project default (${project.sparseAttention === "spark" ? "spark" : "off"})`}
+                onChange={(value) => setShotSparse(value ?? "")}
               />
             </div>
           )}
@@ -2489,6 +2505,7 @@ export default function ProjectStudioPage() {
                         cards={settings.customWorkflows ?? []}
                         projectDefault={resolveComfyChoice({ settings, project, shot: null })}
                         projectAudio={project.generatedAudio ?? null}
+                        projectSparse={project.sparseAttention ?? null}
                         resolved={resolveComfyChoice({ settings, project, shot })}
                         onChange={(patch) => void saveShotPatch(shot.id, patch)}
                       />
@@ -3186,11 +3203,13 @@ function ShotWorkflowFields(props: {
   cards: readonly CustomGraphCard[];
   projectDefault: { workflow: ComfyGraphId; lowMemory: boolean; generatedAudio?: boolean };
   projectAudio: boolean | null;
+  projectSparse: SparseAttentionMode | null;
   resolved: { workflow: ComfyGraphId; lowMemory: boolean };
   onChange: (patch: {
     comfyuiWorkflow?: ComfyGraphId | null;
     comfyLowMemory?: boolean | null;
     generatedAudio?: boolean | null;
+    sparseAttention?: SparseAttentionMode | null;
   }) => void;
 }) {
   const info = graphBlurb(props.resolved.workflow, props.cards);
@@ -3276,8 +3295,44 @@ function ShotWorkflowFields(props: {
           enabled={ltxGraphSupportsGeneratedAudio(props.resolved.workflow)}
           onChange={(generatedAudio) => props.onChange({ generatedAudio })}
         />
+        <SparseAttentionField
+          value={props.shot.sparseAttention ?? null}
+          inheritLabel={`Project default (${props.projectSparse === "spark" ? "spark" : "off"})`}
+          onChange={(sparseAttention) => props.onChange({ sparseAttention })}
+        />
       </div>
     </div>
+  );
+}
+
+function SparseAttentionField(props: {
+  value: SparseAttentionMode | null;
+  /** Empty hides the inherit option and treats the control as off or spark. */
+  inheritLabel: string;
+  onChange: (value: SparseAttentionMode | null) => void;
+}) {
+  const inherited = props.inheritLabel.length > 0;
+  return (
+    <label className="text-[11px] text-[var(--muted)]">
+      Sparse attention
+      <select
+        className="input mt-1"
+        value={inherited ? props.value ?? "" : props.value === "spark" ? "spark" : "off"}
+        onChange={(e) => {
+          const value = e.target.value;
+          if (value === "spark" || value === "off") props.onChange(value);
+          else props.onChange(null);
+        }}
+      >
+        {inherited ? <option value="">{props.inheritLabel}</option> : null}
+        <option value="off">Off</option>
+        <option value="spark">Spark</option>
+      </select>
+      <span className="mt-1 block leading-relaxed">
+        Off leaves the graph as it is. Spark needs ComfyUI v0.48.0 or newer. It trades a little quality for speed. SVD
+        and a graph that already has BlockSparseAttention are left unchanged.
+      </span>
+    </label>
   );
 }
 

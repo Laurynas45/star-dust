@@ -22,6 +22,7 @@ import { clipFlagLabel, clipHeldFromStitch } from "./clip-check";
 import { evenOutClips, type StitchColour } from "./colour-match";
 import { contactVersion, writeContactSheet } from "./contact-sheet";
 import { effectiveLoras } from "./loras";
+import { effectiveSparseAttention } from "./sparse-attention";
 import { effectiveSampler, manifestSampler } from "./sampler";
 import { generatedAudioFromModelName } from "./provider-info";
 import { upscaleManifest } from "./upscale-graph";
@@ -801,6 +802,7 @@ async function concatClips(
       seed: job?.seed ?? null,
       ...manifestSampler(effectiveSampler(project, part.shot)),
       loras: effectiveLoras(project, part.shot),
+      sparseAttention: effectiveSparseAttention(project, part.shot),
       provider: job?.provider ?? "mock",
       durationSec: shapes[index]?.durationSec ?? job?.durationSec ?? 0,
       version: job ? contactVersion(pool, part.jobId) : 1,

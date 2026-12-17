@@ -965,6 +965,45 @@ async function testSampler() {
   assert(posts === 2, `invalid sampler values must not call the API, posts=${posts}`);
 }
 
+async function testSpark() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-mcp-spark-"));
+  const still = path.join(dir, "still.png");
+  fs.writeFileSync(still, "png");
+  let posts = 0;
+  const mocked = mockFetch(async (call) => {
+    if (call.method === "POST" && call.path === "/api/projects") {
+      posts += 1;
+      const body = asRecord(call.json);
+      assert(body?.sparseAttention === "spark", "project sparse attention");
+      return jsonResponse({ id: "proj-spark", name: "Spark", description: "", sparseAttention: "spark" }, 201);
+    }
+    if (call.method === "POST" && call.path === "/api/projects/proj-spark/shots") {
+      posts += 1;
+      assert(call.form?.get("sparseAttention") === "off", "shot sparse attention");
+      return jsonResponse({ id: "shot-spark", projectId: "proj-spark", sparseAttention: "off" }, 201);
+    }
+    return jsonResponse({ error: `unexpected ${call.method} ${call.path}` }, 500);
+  });
+  try {
+    await withTools(mocked.fetch, async (call) => {
+      const created = await call("create_project", { name: "Spark", sparseAttention: "spark" });
+      assert(!created.isError, created.text);
+      assert(created.json?.sparseAttention === "spark", created.text);
+      const added = await call("add_shot", {
+        projectId: "proj-spark",
+        prompt: "A lantern",
+        imagePath: still,
+        sparseAttention: "off",
+      });
+      assert(!added.isError, added.text);
+      assert(added.json?.sparseAttention === "off", added.text);
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert(posts === 2, `spark tools should call the API, posts=${posts}`);
+}
+
 async function testUpscaleClip() {
   let body: Record<string, unknown> | null = null;
   const mocked = mockFetch((call) => {
@@ -1014,6 +1053,7 @@ async function main() {
   await testCreateProject();
   await testLoras();
   await testSampler();
+  await testSpark();
   await testAddShot();
   await testAddShotRefusal();
   await testAddShots();

@@ -21,7 +21,7 @@ export async function POST(
   const force = body.force === true;
   const confirmApproved = body.confirmApproved === true;
   const gate = comfyGateBeforeRenderShot(shot.id, { force, confirmApproved });
-  const block = await guardComfyWorkflows(gate.workflows, gate.loras);
+  const block = await guardComfyWorkflows(gate.workflows, gate.loras, gate.spark);
   if (block) return NextResponse.json({ ok: false, ...block }, { status: block.status });
   const result = renderShot(shot.id, { acknowledgeModel, force, confirmApproved });
   if (!result.ok) return NextResponse.json(result, { status: result.status });

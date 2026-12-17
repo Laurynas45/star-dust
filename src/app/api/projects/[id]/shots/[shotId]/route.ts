@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { effectiveSeed, normalizeSeed } from "@/lib/input-key";
 import { parseLoraList } from "@/lib/loras";
 import { readSamplerFields } from "@/lib/sampler";
+import { readSparseField } from "@/lib/sparse-attention";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import { deleteShot, getJob, getProject, getShot, updateShot } from "@/lib/storage";
 import { ComfyGraphId, LoraRef, SeamFadeUnit, SeamMode, clampChainFrameBack, clampChainTrimStartFrames, clampDuration, clampSeamFade, clampSeamFadeFrames, effectivePrompt, isComfyGraphId, isSeamFadeUnit, presetById } from "@/lib/types";
@@ -97,6 +98,8 @@ export async function PATCH(
     }
     const sampler = readSamplerFields(body as Record<string, unknown>);
     if (!sampler.ok) return NextResponse.json({ error: sampler.error }, { status: 400 });
+    const sparse = readSparseField(body as Record<string, unknown>);
+    if (!sparse.ok) return NextResponse.json({ error: sparse.error }, { status: 400 });
     let lockedJobId: string | null | undefined;
     if (body.lockedJobId === null) lockedJobId = null;
     else if (typeof body.lockedJobId === "string" && body.lockedJobId) {
@@ -134,6 +137,7 @@ export async function PATCH(
       loras,
       steps: sampler.steps,
       cfg: sampler.cfg,
+      sparseAttention: sparse.sparseAttention,
     });
     return NextResponse.json(updated);
   }

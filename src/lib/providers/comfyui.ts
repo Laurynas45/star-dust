@@ -54,6 +54,8 @@ import {
   type ComfyCheckSource,
 } from "../comfy-readiness";
 import { injectModelLoras } from "../lora-graph";
+import { applySparseMode, effectiveSparseAttention } from "../sparse-attention";
+import { applySparkCheck, workflowWouldApplySpark } from "../sparse-run";
 import { effectiveLoras, shouldInjectLoras } from "../loras";
 import { applyCustomSampler, applyShippedSampler, effectiveSampler } from "../sampler";
 import { assessWorkflows, prepareGraphChecks, serverCheck } from "../comfy-readiness-run";
@@ -786,7 +788,9 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     }
   }
 
-  const readiness = await checkComfyServer([plan.workflow], { base, source });
+  const sparkOn =
+    sparseForJob(job) === "spark" && workflowWouldApplySpark(plan.workflow);
+  const readiness = await checkComfyServer([plan.workflow], { base, source }, [], sparkOn);
   const customLoadsLoras = customGraph != null && customGraph.map.model.length > 0;
   const requestedLoras = shouldInjectLoras(plan.workflow) || customLoadsLoras ? lorasForJob(job) : [];
   // Stand-in servers used in tests do not expose /object_info. A real ComfyUI does.
@@ -938,6 +942,11 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
         ? injectModelLoras(workflow, requestedLoras, customGraph.map.model)
         : injectModelLoras(workflow, requestedLoras);
   }
+  workflow = (
+    isCustomGraphId(plan.workflow)
+      ? applySparseMode(workflow, sparseForJob(job), { kind: "custom", anchors: customGraph?.map.model ?? [] })
+      : applySparseMode(workflow, sparseForJob(job), { kind: "shipped", workflowId: plan.workflow })
+  ).workflow;
   workflow = applySampler(workflow, plan.workflow, samplerForJob(job), customGraph);
 
   // Stand-in servers used in tests do not expose /object_info. Leave the graph alone then.
@@ -1472,10 +1481,19 @@ function lorasForJob(job: { projectId: string; shotId?: string }): LoraRef[] {
   return effectiveLoras(project, shot);
 }
 
+function sparseForJob(job: { projectId: string; shotId?: string }): "off" | "spark" {
+  if (!job.shotId) return "off";
+  const shot = getShot(job.shotId);
+  const project = getProject(job.projectId);
+  if (!shot || !project) return "off";
+  return effectiveSparseAttention(project, shot);
+}
+
 export async function checkComfyServer(
   ids: readonly ComfyGraphId[],
   override?: { base: string; source: ComfyCheckSource },
-  loras: readonly LoraRef[] = []
+  loras: readonly LoraRef[] = [],
+  spark = false
 ): Promise<ReturnType<typeof serverCheck>> {
   const resolved = override
     ? { base: override.base.replace(/\/$/, ""), source: override.source }
@@ -1505,6 +1523,7 @@ export async function checkComfyServer(
     });
   }
   const loraCheck = loras.length > 0 ? checkLoraFiles(fetched.objectInfo, loras) : null;
+  const assessed = assessWorkflows(ids, fetched.objectInfo);
   const check = serverCheck({
     reachable: true,
     url: fetched.publicUrl,
@@ -1512,7 +1531,7 @@ export async function checkComfyServer(
     timedOut: false,
     httpStatus: null,
     detail: "",
-    workflows: assessWorkflows(ids, fetched.objectInfo),
+    workflows: spark ? applySparkCheck(assessed, fetched.objectInfo) : assessed,
     ...(loraCheck
       ? { loraNames: loras.map((lora) => lora.name), loraIssues: loraCheck.missing }
       : {}),
@@ -1524,10 +1543,11 @@ export async function checkComfyServer(
 /** Refuses a ComfyUI render before any job row is created. Empty means nothing to queue. */
 export async function guardComfyWorkflows(
   ids: readonly ComfyGraphId[],
-  loras: readonly LoraRef[] = []
+  loras: readonly LoraRef[] = [],
+  spark = false
 ): Promise<{ status: number; error: string } | null> {
-  if (ids.length === 0 && loras.length === 0) return null;
-  const report = toPublicCheck(await checkComfyServer(ids, undefined, loras));
+  if (ids.length === 0 && loras.length === 0 && !spark) return null;
+  const report = toPublicCheck(await checkComfyServer(ids, undefined, loras, spark));
   if (!report.blocksQueue) return null;
   return { status: 400, error: formatQueueRefusal(report) };
 }

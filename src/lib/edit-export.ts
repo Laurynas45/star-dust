@@ -12,6 +12,7 @@ import { probeHasAudio, probeVideoStream, type VideoStreamInfo } from "./ffmpeg"
 import { joinOmissionWarning, type JoinOmission } from "./join";
 import { describeCustomGraph } from "./custom-workflow-files";
 import { effectiveLoras } from "./loras";
+import { effectiveSparseAttention } from "./sparse-attention";
 import { effectiveSampler, manifestSampler } from "./sampler";
 import { COMFY_WORKFLOWS, comfyWorkflowFromModelName, generatedAudioFromModelName } from "./provider-info";
 import { upscaleManifest, type UpscaleManifest } from "./upscale-graph";
@@ -63,6 +64,8 @@ export interface TakeManifest {
   cfg?: number;
   /** True when this take was queued with LTX generated audio on. */
   generatedAudio: boolean;
+  /** off leaves the graph as it is. spark asks for Model Sparse Attention. */
+  sparseAttention: "off" | "spark";
   /** True when the mp4 has an audio stream. */
   hasAudio: boolean;
   frames: number;
@@ -326,6 +329,7 @@ function manifestFor(
     seedPinned: Boolean(shot.seedPinned),
     loras: effectiveLoras(getProject(shot.projectId) ?? { loras: [] }, shot),
     ...manifestSampler(effectiveSampler(getProject(shot.projectId) ?? { steps: null, cfg: null }, shot)),
+    sparseAttention: effectiveSparseAttention(getProject(shot.projectId) ?? { sparseAttention: null }, shot),
     generatedAudio: generatedAudioFromModelName(job.modelName),
     hasAudio: job.outputPath ? probeHasAudio(resolveDataPath(job.outputPath)) : false,
     frames: info.frames,

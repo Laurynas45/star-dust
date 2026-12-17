@@ -26,6 +26,7 @@ import {
   SeamFadeUnit,
   SeamMode,
   Shot,
+  SparseAttentionMode,
   chainTrimFromDropDuplicate,
   clampChainFrameBack,
   clampChainTrimStartFrames,
@@ -46,6 +47,7 @@ import {
 import { canonicalFps, evenDim, OUTPUT_DIM_MIN } from "./conform";
 import { decodeProjectLoras, decodeShotLoras, encodeProjectLoras, encodeShotLoras } from "./loras";
 import { CFG_MAX, CFG_MIN, STEPS_MAX, STEPS_MIN } from "./sampler";
+import { isSparseAttentionMode } from "./sparse-attention";
 
 type DB = Database.Database;
 
@@ -113,7 +115,8 @@ function openDatabase(): DB {
       smooth_fps INTEGER NOT NULL DEFAULT 0,
       loras_json TEXT,
       steps INTEGER,
-      cfg REAL
+      cfg REAL,
+      sparse_attention TEXT
     );
     CREATE TABLE IF NOT EXISTS shots (
       id TEXT PRIMARY KEY,
@@ -150,7 +153,8 @@ function openDatabase(): DB {
       approved_end_stamp TEXT,
       loras_json TEXT,
       steps INTEGER,
-      cfg REAL
+      cfg REAL,
+      sparse_attention TEXT
     );
     CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY,
@@ -434,6 +438,12 @@ function migrate(db: DB) {
   if (!hasColumn(db, "shots", "cfg")) {
     db.exec("ALTER TABLE shots ADD COLUMN cfg REAL");
   }
+  if (!hasColumn(db, "projects", "sparse_attention")) {
+    db.exec("ALTER TABLE projects ADD COLUMN sparse_attention TEXT");
+  }
+  if (!hasColumn(db, "shots", "sparse_attention")) {
+    db.exec("ALTER TABLE shots ADD COLUMN sparse_attention TEXT");
+  }
   if (!hasColumn(db, "jobs", "upscale_json")) {
     db.exec("ALTER TABLE jobs ADD COLUMN upscale_json TEXT");
   }
@@ -553,6 +563,7 @@ function mapProject(row: Record<string, unknown>): Project {
     loras: decodeProjectLoras(row.loras_json),
     steps: decodeSteps(row.steps),
     cfg: decodeCfg(row.cfg),
+    sparseAttention: decodeSparse(row.sparse_attention),
     ...trimFields(
       projectChainTrimFromStored(row.chain_trim_start_frames, row.drop_duplicate_frame)
     ),
@@ -689,6 +700,7 @@ function mapShot(row: Record<string, unknown>): Shot {
     loras: decodeShotLoras(row.loras_json),
     steps: decodeSteps(row.steps),
     cfg: decodeCfg(row.cfg),
+    sparseAttention: decodeSparse(row.sparse_attention),
     enabled: row.enabled == null ? true : Number(row.enabled) !== 0,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -841,11 +853,16 @@ function decodeCfg(value: unknown): number | null {
   return cfg;
 }
 
+function decodeSparse(value: unknown): SparseAttentionMode | null {
+  return isSparseAttentionMode(value) ? value : null;
+}
+
 export function createProject(
   name: string,
   description = "",
   loras: LoraRef[] = [],
-  sampler: { steps?: number | null; cfg?: number | null } = {}
+  sampler: { steps?: number | null; cfg?: number | null } = {},
+  sparseAttention: SparseAttentionMode | null = null
 ): Project {
   const now = new Date().toISOString();
   const project: Project = {
@@ -877,13 +894,14 @@ export function createProject(
     loras,
     steps: sampler.steps ?? null,
     cfg: sampler.cfg ?? null,
+    sparseAttention,
     generatedAudio: null,
   };
   getDb()
     .prepare(
       `INSERT INTO projects (
-        id, name, description, character_sheet_path, created_at, updated_at, loras_json, steps, cfg
-      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+        id, name, description, character_sheet_path, created_at, updated_at, loras_json, steps, cfg, sparse_attention
+      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       project.id,
@@ -893,7 +911,8 @@ export function createProject(
       now,
       encodeProjectLoras(loras),
       project.steps,
-      project.cfg
+      project.cfg,
+      project.sparseAttention
     );
   fs.mkdirSync(path.join(uploadsDir(), project.id), { recursive: true });
   fs.mkdirSync(path.join(outputsDir(), project.id), { recursive: true });
@@ -931,6 +950,7 @@ export function updateProject(
       | "loras"
       | "steps"
       | "cfg"
+      | "sparseAttention"
     >
   > & {
     characterSheetPath?: string | null;
@@ -991,6 +1011,7 @@ export function updateProject(
     loras: patch.loras === undefined ? current.loras : patch.loras,
     steps: patch.steps === undefined ? current.steps : patch.steps,
     cfg: patch.cfg === undefined ? current.cfg : patch.cfg,
+    sparseAttention: patch.sparseAttention === undefined ? current.sparseAttention : patch.sparseAttention,
     updatedAt: new Date().toISOString(),
   };
   getDb()
@@ -1003,7 +1024,8 @@ export function updateProject(
            output_fps = ?, output_width = ?, output_height = ?, loudness_normalize = ?,
            music_bed_path = ?, music_level_db = ?, music_fade_in_sec = ?, music_fade_out_sec = ?,
            captions_path = ?, caption_mode = ?, shotlist_provider = ?, even_colour = ?,
-           smooth_fps = ?, loras_json = ?, generated_audio = ?, steps = ?, cfg = ?
+           smooth_fps = ?, loras_json = ?, generated_audio = ?, steps = ?, cfg = ?,
+           sparse_attention = ?
        WHERE id = ?`
     )
     .run(
@@ -1037,6 +1059,7 @@ export function updateProject(
       next.generatedAudio == null ? null : next.generatedAudio ? 1 : 0,
       next.steps,
       next.cfg,
+      next.sparseAttention,
       id
     );
   return getProject(id);
@@ -1096,6 +1119,7 @@ export function createShot(input: {
   loras?: LoraRef[] | null;
   steps?: number | null;
   cfg?: number | null;
+  sparseAttention?: SparseAttentionMode | null;
   id?: string;
 }): Shot {
   const now = new Date().toISOString();
@@ -1120,6 +1144,7 @@ export function createShot(input: {
     loras: input.loras === undefined ? null : input.loras,
     steps: input.steps ?? null,
     cfg: input.cfg ?? null,
+    sparseAttention: input.sparseAttention ?? null,
     enabled: true,
     createdAt: now,
     updatedAt: now,
@@ -1130,8 +1155,8 @@ export function createShot(input: {
         id, project_id, position, prompt, preset_id, duration_sec,
         start_image_path, end_image_path, created_at, updated_at,
         comfyui_workflow, comfy_low_memory, chain_from_previous, chain_frame_back,
-        loras_json, generated_audio, steps, cfg
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        loras_json, generated_audio, steps, cfg, sparse_attention
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       shot.id,
@@ -1151,7 +1176,8 @@ export function createShot(input: {
       encodeShotLoras(shot.loras),
       shot.generatedAudio == null ? null : shot.generatedAudio ? 1 : 0,
       shot.steps,
-      shot.cfg
+      shot.cfg,
+      shot.sparseAttention
     );
   touchProject(shot.projectId);
   return shot;
@@ -1191,6 +1217,7 @@ export function updateShot(
         | "loras"
         | "steps"
         | "cfg"
+        | "sparseAttention"
       >,
       "seed" | "lockedJobId"
     >
@@ -1200,6 +1227,7 @@ export function updateShot(
     loras?: LoraRef[] | null;
     steps?: number | null;
     cfg?: number | null;
+    sparseAttention?: SparseAttentionMode | null;
   }
 ): Shot | undefined {
   const current = getShot(id);
@@ -1275,6 +1303,7 @@ export function updateShot(
     loras: patch.loras === undefined ? current.loras : patch.loras,
     steps: patch.steps === undefined ? current.steps : patch.steps,
     cfg: patch.cfg === undefined ? current.cfg : patch.cfg,
+    sparseAttention: patch.sparseAttention === undefined ? current.sparseAttention : patch.sparseAttention,
     enabled: patch.enabled === undefined ? current.enabled !== false : patch.enabled,
     updatedAt: new Date().toISOString(),
   };
@@ -1285,7 +1314,8 @@ export function updateShot(
            end_image_path = ?, comfyui_workflow = ?, comfy_low_memory = ?,
            chain_from_previous = ?, chained_start_image_path = ?, chained_from_job_id = ?,
            seam_mode = ?, seam_fade_sec = ?, seam_fade_unit = ?, seam_fade_frames = ?,
-           even_colour = ?, enabled = ?, loras_json = ?, steps = ?, cfg = ?, chain_frame_back = ?,
+           even_colour = ?, enabled = ?, loras_json = ?, steps = ?, cfg = ?, sparse_attention = ?,
+           chain_frame_back = ?,
            chained_frame_back = ?, chained_frame_request = ?, drop_duplicate_frame = ?,
            chain_trim_start_frames = ?, seed = ?, seed_pinned = ?, locked_job_id = ?, updated_at = ?,
            generated_audio = ?
@@ -1311,6 +1341,7 @@ export function updateShot(
       encodeShotLoras(next.loras),
       next.steps,
       next.cfg,
+      next.sparseAttention,
       next.chainFrameBack,
       next.chainedFrameBack,
       next.chainedFrameRequest,

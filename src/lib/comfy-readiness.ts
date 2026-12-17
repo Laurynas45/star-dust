@@ -36,6 +36,7 @@ import {
   WAN_VAE,
 } from "./provider-info";
 import { LORA_FOLDER } from "./loras";
+import { SPARK_METHOD, SPARSE_NODE_CLASS, SPARK_VERSION_SENTENCE } from "./sparse-attention";
 import { ComfyGraphId, ComfyWorkflowId, LoraRef, isComfyWorkflowId, isCustomGraphId } from "./types";
 
 export const COMFY_CHECK_HONESTY =
@@ -311,6 +312,33 @@ export function checkLoraFiles(objectInfo: unknown, loras: readonly LoraRef[]): 
       )
     );
   return { ok: missing.length === 0, blocksQueue: missing.length > 0, missing };
+}
+
+/**
+ * Spark is on. The server must list BlockSparseAttention, and selection must allow spark-attn.
+ * selection is the method input. A missing node or an older method list needs ComfyUI v0.48.0+.
+ */
+export function checkSparkAttention(objectInfo: unknown): ReadinessIssue | null {
+  if (!isRecord(objectInfo) || !isRecord(objectInfo[SPARSE_NODE_CLASS])) {
+    return {
+      kind: "node",
+      classType: SPARSE_NODE_CLASS,
+      nodeId: "",
+      input: "selection",
+      nextStep: `BlockSparseAttention is not in this server's /object_info. ${SPARK_VERSION_SENTENCE} The render does not start.`,
+    };
+  }
+  const choices = modelChoicesFromInput(inputSpec(objectInfo[SPARSE_NODE_CLASS], "selection"));
+  if (choices?.includes(SPARK_METHOD)) return null;
+  const listed = choices && choices.length > 0 ? ` It lists ${choices.join(", ")}.` : "";
+  return {
+    kind: "node",
+      classType: SPARSE_NODE_CLASS,
+    nodeId: "",
+    input: "selection",
+    allowed: choices ?? undefined,
+    nextStep: `BlockSparseAttention on this server does not list method ${SPARK_METHOD}.${listed} ${SPARK_VERSION_SENTENCE} The render does not start.`,
+  };
 }
 
 function loraIssue(filename: string, nextStep: string): ReadinessIssue {
