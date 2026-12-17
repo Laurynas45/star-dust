@@ -6,6 +6,8 @@ import { customGraphLoadsLoras } from "./custom-workflow-files";
 import { effectiveLoras, loraInputToken, shouldInjectLoras } from "./loras";
 import { effectiveSampler, samplerKeyToken } from "./sampler";
 import { planSampler } from "./sampler-run";
+import { effectiveSparseAttention } from "./sparse-attention";
+import { planSpark } from "./sparse-run";
 import { modelNameFor } from "./provider-info";
 import { resolveChainTrimStartFrames } from "./stitch";
 import { getProject, getSettings, listJobs, listShots, resolveDataPath } from "./storage";
@@ -40,6 +42,8 @@ export type ClipKeyParts = {
   loras?: string;
   /** Set only when a step count or CFG is written into the sample. */
   sampler?: string;
+  /** Set only when Spark is inserted into the graph. Absent keeps older keys stable. */
+  sparse?: string;
 };
 
 export function normalizeSeed(seed: number): number {
@@ -85,6 +89,7 @@ export function buildInputKey(parts: ClipKeyParts): string {
   };
   if (parts.loras) canonical.loras = parts.loras;
   if (parts.sampler) canonical.sampler = parts.sampler;
+  if (parts.sparse) canonical.sparse = parts.sparse;
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -173,6 +178,16 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
       ? loraInputToken(effectiveLoras(project, shot))
       : "";
   const samplerToken = samplerTokenFor(provider, comfy?.workflow ?? null, project, shot);
+  const sparseToken =
+    project && isProviderId(provider)
+      ? planSpark(
+          provider,
+          comfy?.workflow ?? null,
+          effectiveSparseAttention(project, shot)
+        ).applied
+        ? "spark"
+        : ""
+      : "";
   return {
     image: sourceToken(shot, upstreamKey),
     endImage: fileToken(shot.endImagePath),
@@ -188,6 +203,7 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
     upstreamKey: shot.chainFromPrevious ? upstreamKey : "",
     ...(loraToken ? { loras: loraToken } : {}),
     ...(samplerToken ? { sampler: samplerToken } : {}),
+    ...(sparseToken ? { sparse: sparseToken } : {}),
   };
 }
 

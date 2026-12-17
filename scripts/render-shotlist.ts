@@ -169,7 +169,7 @@ async function main() {
     args.first && target
       ? render.comfyGateBeforeRenderShot(target.id)
       : render.comfyGateBeforeRenderAll(imported.project.id);
-  const block = await comfy.guardComfyWorkflows(pending.workflows, pending.loras);
+  const block = await comfy.guardComfyWorkflows(pending.workflows, pending.loras, pending.spark);
   if (block) fail(block.error);
 
   const result = args.first && target ? render.renderShot(target.id) : render.renderAll(imported.project.id);

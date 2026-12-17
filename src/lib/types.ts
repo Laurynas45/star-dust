@@ -69,6 +69,13 @@ export interface LoraRef {
   strength: number;
 }
 
+/**
+ * ComfyUI Model Sparse Attention.
+ * off leaves the graph as it is. spark inserts BlockSparseAttention method spark-attn.
+ * Null on a project means off. Null on a shot means inherit the project.
+ */
+export type SparseAttentionMode = "off" | "spark";
+
 export type JobStatus =
   | "queued"
   | "running"
@@ -148,6 +155,12 @@ export interface Project {
    * Null keeps the graph default. A number from 0 to 30.
    */
   cfg: number | null;
+  /**
+   * Sparse attention for shots that do not set their own.
+   * Null and off leave the graph as it is. spark inserts Model Sparse Attention.
+   * SVD is skipped. A graph that already has BlockSparseAttention is skipped.
+   */
+  sparseAttention: SparseAttentionMode | null;
   /**
    * EBU R128 on the final file. Null means on only when a clip has audio.
    * Off when every clip is silent, even if this is true.
@@ -245,6 +258,11 @@ export interface Shot {
    * When both are null, the graph default is used. 0–30.
    */
   cfg: number | null;
+  /**
+   * Null uses the project setting. off leaves this shot's graph as it is.
+   * spark inserts Model Sparse Attention even when the project is off.
+   */
+  sparseAttention: SparseAttentionMode | null;
   /** When true, the next take starts from a frame near the end of the previous shot. */
   chainFromPrevious: boolean;
   /**

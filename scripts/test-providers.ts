@@ -3187,6 +3187,241 @@ async function checkCustomGraphs() {
 }
 
 
+async function checkSpark() {
+  const sparse = await import("../src/lib/sparse-attention");
+  const sparseRun = await import("../src/lib/sparse-run");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const graphRun = await import("../src/lib/comfy-readiness-run");
+  const loraGraph = await import("../src/lib/lora-graph");
+  const keys = await import("../src/lib/input-key");
+  const storage = await import("../src/lib/storage");
+  const shotlist = await import("../src/lib/shotlist");
+  const renderLib = await import("../src/lib/render");
+  const comfy = await import("../src/lib/providers/comfyui");
+
+  type Node = { class_type?: string; inputs?: Record<string, unknown>; _meta?: { title?: string } };
+  const load = (name: string) =>
+    JSON.parse(fs.readFileSync(path.join(process.cwd(), "workflows", name), "utf8")) as Record<string, Node>;
+  const files = {
+    svd: "comfyui-svd-i2v.api.json",
+    wan: "comfyui-wan22-ti2v-5b.api.json",
+    "wan-flf": "comfyui-wan22-14b-flf2v.api.json",
+    ltx: "comfyui-ltx23-i2v.api.json",
+    ltx25: "comfyui-ltx25-i2v.api.json",
+    "minimax-h3": "comfyui-minimax-h3-i2v.api.json",
+  } as const;
+  const sparseNodes = (workflow: Record<string, Node>) =>
+    Object.values(workflow).filter((node) => node.class_type === "BlockSparseAttention");
+  const link = (node: Node | undefined) => (Array.isArray(node?.inputs?.model) ? node.inputs.model : null);
+
+  assert(sparse.effectiveSparseAttention({ sparseAttention: null }, { sparseAttention: null }) === "off", "unset is off");
+  assert(sparse.effectiveSparseAttention({ sparseAttention: "spark" }, { sparseAttention: null }) === "spark", "a shot inherits spark");
+  assert(sparse.effectiveSparseAttention({ sparseAttention: "spark" }, { sparseAttention: "off" }) === "off", "a shot can turn spark off");
+  assert(sparse.effectiveSparseAttention({ sparseAttention: null }, { sparseAttention: "spark" }) === "spark", "a shot can turn spark on");
+  const badSparse = sparse.parseSparseValue("vsa");
+  assert(!badSparse.ok && /off", "spark"/.test(badSparse.ok ? "" : badSparse.error), "vsa is not a setting");
+
+  for (const id of ["svd", "wan", "wan-flf", "ltx", "ltx25", "minimax-h3"] as const) {
+    const graph = load(files[id]);
+    const off = sparse.applySparseMode(graph, "off", { kind: "shipped", workflowId: id });
+    assert(off.workflow === graph && off.applied === false && off.notes.length === 0, `${id} off is the same object`);
+    assert(JSON.stringify(off.workflow) === JSON.stringify(graph), `${id} off stays byte-for-byte`);
+  }
+
+  const wan = sparse.applySparseMode(load(files.wan), "spark", { kind: "shipped", workflowId: "wan" });
+  assert(wan.applied && wan.notes.length === 0, "Wan 2.2 TI2V-5B gets spark");
+  assert(sparseNodes(wan.workflow).length === 1, "Wan 5B inserts one node");
+  const wanSparse = sparseNodes(wan.workflow)[0];
+  assert(link(wanSparse)?.[0] === "1" && link(wanSparse)?.[1] === 0, "Wan 5B spark reads the loader");
+  assert(link(wan.workflow["4"])?.[0] !== "1", "Wan 5B sampling no longer reads the loader");
+  assert(wan.workflow["4"] && link(wan.workflow["4"])?.[0] === Object.keys(wan.workflow).find((id) => wan.workflow[id] === wanSparse), "Wan 5B sampling reads spark");
+  assert(wanSparse?.inputs?.selection === "spark-attn", "the method is spark-attn");
+  assert(wanSparse?.inputs?.["selection.keep_percent"] === 20, "spark keep_percent stays 20");
+  assert(wanSparse?.inputs?.start_percent === 0 && wanSparse?.inputs?.end_percent === 1, "the sigma window stays 0 to 1");
+  assert(wanSparse?.inputs?.dense_blocks === "" && wanSparse?.inputs?.min_tokens === 12288, "dense blocks and min_tokens stay at the node default");
+  assert(wanSparse?.inputs?.extra_tokens === 256 && wanSparse?.inputs?.verbose === false, "extra tokens and verbose stay at the node default");
+  assert(wanSparse?.inputs?.sink_conditioning === "exact_kv_and_rows", "sink conditioning stays at the node default");
+
+  const wanLora = loraGraph.injectModelLoras(load(files.wan), [{ name: "style.safetensors", strength: 0.5 }]);
+  const wanAfter = sparse.applySparseMode(wanLora, "spark", { kind: "shipped", workflowId: "wan" });
+  const wanAfterNode = sparseNodes(wanAfter.workflow)[0];
+  const wanLoraId = link(wanAfterNode)?.[0];
+  assert(wanLoraId && wanAfter.workflow[String(wanLoraId)]?.class_type === "LoraLoaderModelOnly", "spark sits after the LoRA");
+  assert(link(wanAfter.workflow[String(wanLoraId)])?.[0] === "1", "the LoRA still reads the loader");
+  assert(link(wanAfter.workflow["4"])?.[0] === Object.keys(wanAfter.workflow).find((id) => wanAfter.workflow[id] === wanAfterNode), "sampling reads spark after the LoRA");
+
+  const flf = sparse.applySparseMode(load(files["wan-flf"]), "spark", { kind: "shipped", workflowId: "wan-flf" });
+  assert(sparseNodes(flf.workflow).length === 2, "Wan 14B inserts spark on both stages");
+  const flfIds = Object.entries(flf.workflow)
+    .filter(([, node]) => node.class_type === "BlockSparseAttention")
+    .map(([id]) => id);
+  assert(link(flf.workflow["5"])?.[0] !== "1" && flfIds.includes(String(link(flf.workflow["5"])?.[0])), "high-noise sampling reads spark");
+  assert(link(flf.workflow["6"])?.[0] !== "2" && flfIds.includes(String(link(flf.workflow["6"])?.[0])), "low-noise sampling reads spark");
+  assert(link(flf.workflow[String(link(flf.workflow["5"])?.[0])])?.[0] === "1", "high-noise spark reads the high-noise loader");
+  assert(link(flf.workflow[String(link(flf.workflow["6"])?.[0])])?.[0] === "2", "low-noise spark reads the low-noise loader");
+
+  const ltx = sparse.applySparseMode(load(files.ltx), "spark", { kind: "shipped", workflowId: "ltx" });
+  assert(ltx.applied && sparseNodes(ltx.workflow).length === 1, "LTX-2.3 gets one spark node");
+  assert(link(ltx.workflow["13"])?.[0] !== "1", "LTX-2.3 sampling reads spark, not the checkpoint");
+
+  const ltx25 = sparse.applySparseMode(load(files.ltx25), "spark", { kind: "shipped", workflowId: "ltx25" });
+  assert(sparseNodes(ltx25.workflow).length === 1, "LTX-2.5 uses one spark node for both stages");
+  const ltx25Id = Object.keys(ltx25.workflow).find((id) => ltx25.workflow[id]?.class_type === "BlockSparseAttention");
+  assert(link(ltx25.workflow["15"])?.[0] === ltx25Id && link(ltx25.workflow["27"])?.[0] === ltx25Id, "both LTX-2.5 guiders read spark");
+
+  const h3 = sparse.applySparseMode(load(files["minimax-h3"]), "spark", { kind: "shipped", workflowId: "minimax-h3" });
+  assert(sparseNodes(h3.workflow).length === 1, "MiniMax H3 gets one spark node");
+  const h3Id = Object.keys(h3.workflow).find((id) => h3.workflow[id]?.class_type === "BlockSparseAttention");
+  assert(link(h3.workflow["8"])?.[0] === h3Id && link(h3.workflow["9"])?.[0] === h3Id, "the H3 scheduler and guider read spark");
+  assert(h3.workflow[h3Id || ""]?.inputs?.sink_conditioning === "exact_kv_and_rows", "H3 keeps the node default for sink conditioning");
+
+  const svd = sparse.applySparseMode(load(files.svd), "spark", { kind: "shipped", workflowId: "svd" });
+  assert(svd.workflow === load(files.svd) || JSON.stringify(svd.workflow) === JSON.stringify(load(files.svd)), "SVD spark does not change the graph");
+  assert(svd.applied === false && /head size 64/.test(svd.notes.join(" ")), `SVD note: ${svd.notes.join(" ")}`);
+  assert(sparseNodes(svd.workflow).length === 0, "SVD gains no sparse node");
+
+  const custom: Record<string, Node> = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "x.safetensors" } },
+    "9": { class_type: "KSampler", inputs: { model: ["1", 0], steps: 20, cfg: 5 } },
+  };
+  const mapped = sparse.applySparseMode(custom, "spark", { kind: "custom", anchors: [{ node: "1" }] });
+  assert(mapped.applied && link(mapped.workflow["9"])?.[0] !== "1", "a mapped custom graph inserts spark");
+  const unmapped = sparse.applySparseMode(custom, "spark", { kind: "custom", anchors: [] });
+  assert(unmapped.workflow === custom && /does not name a diffusion model/.test(unmapped.notes.join(" ")), "an unmapped custom graph is unchanged");
+  const fastpan = JSON.parse(fs.readFileSync(path.join(process.cwd(), "examples/workflows/fastpan2-i2v.api.json"), "utf8")) as Record<string, Node>;
+  const beforeFast = sparseNodes(fastpan).length;
+  const fast = sparse.applySparseMode(fastpan, "spark", { kind: "custom", anchors: [{ node: "1", output: 0 }] });
+  assert(fast.workflow === fastpan && sparseNodes(fast.workflow).length === beforeFast, "an existing BlockSparseAttention node is left alone");
+  assert(/already has a BlockSparseAttention/.test(fast.notes.join(" ")), fast.notes.join(" "));
+
+  const shippedInfo = JSON.parse(fs.readFileSync(path.join(process.cwd(), "fixtures/comfyui/object-info-shipped.json"), "utf8"));
+  const missingSpark = readiness.checkSparkAttention(shippedInfo);
+  assert(missingSpark && /v0\.48\.0/.test(missingSpark.nextStep) && /comfy-kitchen/.test(missingSpark.nextStep), missingSpark?.nextStep || "missing spark check");
+  const piInfo = JSON.parse(fs.readFileSync(path.join(process.cwd(), "fixtures/comfyui/object-info-pi-h3-15.json"), "utf8"));
+  const oldMethod = readiness.checkSparkAttention(piInfo);
+  assert(oldMethod && /spark-attn/.test(oldMethod.nextStep) && /v0\.48\.0/.test(oldMethod.nextStep), oldMethod?.nextStep || "old method check");
+  const sparkInfo = {
+    ...shippedInfo,
+    BlockSparseAttention: {
+      input: {
+        required: {
+          model: ["MODEL", {}],
+          selection: [["spark-attn", "sol-attn", "sla", "vsa"], {}],
+          start_percent: ["FLOAT", { default: 0 }],
+          end_percent: ["FLOAT", { default: 1 }],
+        },
+      },
+      output: ["MODEL"],
+      name: "BlockSparseAttention",
+    },
+  };
+  assert(readiness.checkSparkAttention(sparkInfo) === null, "spark-attn in the method list passes");
+  const flagged = sparseRun.applySparkCheck(graphRun.assessWorkflows(["svd", "wan"], shippedInfo), shippedInfo);
+  assert(flagged.find((row) => row.id === "svd")?.ok === true, "SVD does not fail the spark check");
+  const wanRow = flagged.find((row) => row.id === "wan");
+  assert(wanRow && wanRow.ok === false && wanRow.missingNodes.some((issue) => /v0\.48\.0/.test(issue.nextStep)), "Wan fails when spark-attn is missing");
+  const cleared = sparseRun.applySparkCheck(graphRun.assessWorkflows(["wan", "ltx", "ltx25", "minimax-h3", "wan-flf"], sparkInfo), sparkInfo);
+  assert(cleared.every((row) => row.ok), `spark-attn should pass supported graphs\n${cleared.map((row) => row.title + row.missingNodes.map((issue) => issue.nextStep).join(";")).join("\n")}`);
+
+  const settingsBefore = storage.getSettings();
+  storage.saveSettings({ provider: "comfyui", comfyuiWorkflow: "wan" });
+  const project = storage.createProject("Spark");
+  const still = storage.saveUpload(project.id, "spark.png", solidPng(dataDir, "spark.png", "teal"));
+  storage.updateProject(project.id, { sparseAttention: "spark", comfyuiWorkflow: "svd" });
+  const svdShot = storage.createShot({
+    projectId: project.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: still,
+    comfyuiWorkflow: "svd",
+  });
+  const svdKey = keys.desiredClipKey(svdShot);
+  storage.updateProject(project.id, { sparseAttention: null });
+  assert(keys.desiredClipKey(storage.getShot(svdShot.id)!) === svdKey, "skipped spark does not change the content key");
+  storage.updateProject(project.id, { sparseAttention: "spark", comfyuiWorkflow: "wan" });
+  storage.updateShot(svdShot.id, { comfyuiWorkflow: "wan" });
+  assert(keys.desiredClipKey(storage.getShot(svdShot.id)!) !== svdKey, "applied spark changes the content key");
+  storage.updateShot(svdShot.id, { comfyuiWorkflow: "svd" });
+  const skippedRender = renderLib.renderShot(svdShot.id);
+  assert(skippedRender.ok, `svd spark render failed: ${skippedRender.ok ? "" : skippedRender.error}`);
+  if (skippedRender.ok) {
+    assert(/head size 64/.test(skippedRender.jobs[0]?.providerNote ?? ""), skippedRender.jobs[0]?.providerNote || "missing svd note");
+  }
+  const mockShot = storage.createShot({
+    projectId: project.id,
+    prompt: "A second lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: still,
+  });
+  storage.saveSettings({ provider: "mock", comfyuiWorkflow: "wan" });
+  const mockRender = renderLib.renderShot(mockShot.id);
+  assert(mockRender.ok && /Mock does not use it/.test(mockRender.ok ? mockRender.jobs[0]?.providerNote ?? "" : ""), mockRender.ok ? mockRender.jobs[0]?.providerNote : mockRender.error);
+
+  storage.updateProject(project.id, { sparseAttention: "spark" });
+  storage.updateShot(svdShot.id, { sparseAttention: "off", comfyuiWorkflow: null });
+  const built = shotlist.buildShotList(project.id);
+  assert(built.document.sparseAttention === "spark", "export writes project spark");
+  assert(built.document.shots[0]?.sparseAttention === "off", "export writes the shot override");
+  const imported = shotlist.importShotList({ json: shotlist.shotListJson(built.document), files: built.files, source: "json" });
+  assert(imported.ok, `spark import failed: ${imported.ok ? "" : imported.errors.join(" | ")}`);
+  if (!imported.ok) throw new Error("unreachable");
+  assert(storage.getProject(imported.project.id)?.sparseAttention === "spark", "import keeps project spark");
+  assert(storage.listShots(imported.project.id)[0]?.sparseAttention === "off", "import keeps the shot override");
+  const omitted = JSON.parse(shotlist.shotListJson(built.document)) as { sparseAttention?: string; shots: { sparseAttention?: string }[] };
+  delete omitted.sparseAttention;
+  delete omitted.shots[0]?.sparseAttention;
+  const omittedImport = shotlist.importShotList({ json: JSON.stringify(omitted), files: built.files, source: "json" });
+  assert(omittedImport.ok, `omitted spark import failed: ${omittedImport.ok ? "" : omittedImport.errors.join(" | ")}`);
+  if (!omittedImport.ok) throw new Error("unreachable");
+  assert(omittedImport.project.sparseAttention == null, "an omitted project setting stays unset");
+  assert(storage.listShots(omittedImport.project.id)[0]?.sparseAttention == null, "an omitted shot setting stays unset");
+  const badDoc = JSON.parse(shotlist.shotListJson(built.document)) as { sparseAttention: string };
+  badDoc.sparseAttention = "vsa";
+  const badImport = shotlist.importShotList({ json: JSON.stringify(badDoc), files: built.files, source: "json" });
+  assert(!badImport.ok && badImport.errors.some((error) => /sparseAttention/.test(error)), badImport.ok ? "" : badImport.errors.join(" | "));
+
+  const ready = await new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/object_info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(shippedInfo));
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("no port"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+  storage.saveSettings({ provider: "comfyui", comfyuiBaseUrl: ready.url, comfyuiWorkflow: "wan" });
+  storage.updateProject(project.id, { sparseAttention: "spark", comfyuiWorkflow: "wan" });
+  storage.updateShot(svdShot.id, { sparseAttention: null, comfyuiWorkflow: "wan" });
+  const blocked = await comfy.guardComfyWorkflows(["wan"], [], true);
+  assert(blocked?.status === 400 && /v0\.48\.0/.test(blocked.error), blocked?.error || "spark should block");
+  const allowed = await comfy.guardComfyWorkflows(["svd"], [], true);
+  assert(allowed === null, `SVD spark should not block: ${allowed?.error}`);
+  await ready.close();
+
+  storage.saveSettings({
+    provider: settingsBefore.provider,
+    comfyuiWorkflow: settingsBefore.comfyuiWorkflow,
+    comfyLowMemory: settingsBefore.comfyLowMemory,
+    comfyuiBaseUrl: settingsBefore.comfyuiBaseUrl,
+  });
+}
+
 async function checkLoras() {
   const loraLib = await import("../src/lib/loras");
   const graphLib = await import("../src/lib/lora-graph");
@@ -12366,6 +12601,7 @@ async function main() {
   assert(!/does not move|flagged clip|all black/.test(lookCli.stdout || ""), "a flat Mock clip is not flagged in CI");
 
   storage.saveSettings({ provider: "mock", budgetCap: null, rates: { fal: {}, replicate: {} } });
+  await checkSpark();
   await checkLoras();
   await checkSampler();
   await checkComfyProgress();

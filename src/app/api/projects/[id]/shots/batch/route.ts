@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseLoraList } from "@/lib/loras";
 import { parseCfgValue, parseStepsValue } from "@/lib/sampler";
+import { parseSparseForm } from "@/lib/sparse-attention";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import {
   BATCH_IMAGE_FIELD,
@@ -144,6 +145,7 @@ export async function POST(
         loras,
         steps: stepsField.value,
         cfg: cfgField.value,
+        sparseAttention: parseSparseForm(form.get("sparseAttention")),
       })
     );
   }

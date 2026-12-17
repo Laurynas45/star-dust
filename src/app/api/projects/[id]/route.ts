@@ -22,6 +22,7 @@ import {
 } from "@/lib/storage";
 import { parseLoraList } from "@/lib/loras";
 import { readSamplerFields } from "@/lib/sampler";
+import { readSparseField } from "@/lib/sparse-attention";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import {
   CaptionMode,
@@ -157,6 +158,8 @@ export async function PATCH(
   }
   const sampler = readSamplerFields(body as Record<string, unknown>);
   if (!sampler.ok) return NextResponse.json({ error: sampler.error }, { status: 400 });
+  const sparse = readSparseField(body as Record<string, unknown>);
+  if (!sparse.ok) return NextResponse.json({ error: sparse.error }, { status: 400 });
   const styleBase = typeof body.styleBase === "string" ? body.styleBase : undefined;
   if (styleBase !== undefined) {
     const project = getProject(params.id);
@@ -200,6 +203,7 @@ export async function PATCH(
     loras,
     steps: sampler.steps,
     cfg: sampler.cfg,
+    sparseAttention: sparse.sparseAttention,
   });
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json(updated);

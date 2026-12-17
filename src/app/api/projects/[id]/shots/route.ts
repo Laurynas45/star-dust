@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseLoraList } from "@/lib/loras";
 import { parseCfgValue, parseStepsValue } from "@/lib/sampler";
+import { parseSparseForm } from "@/lib/sparse-attention";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import { createShot, getProject, listShots } from "@/lib/storage";
 import { ComfyGraphId, LoraRef, clampChainFrameBack, clampDuration, effectivePrompt, isComfyGraphId, presetById } from "@/lib/types";
@@ -134,6 +135,7 @@ export async function POST(
     loras,
     steps: stepsField.value,
     cfg: cfgField.value,
+    sparseAttention: parseSparseForm(form.get("sparseAttention")),
   });
   return NextResponse.json(shot, { status: 201 });
 }
