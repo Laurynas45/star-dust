@@ -6617,6 +6617,457 @@ async function checkFastPan2Example() {
   }
 }
 
+async function checkPikaH3FlexExample() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const loras = await import("../src/lib/loras");
+  const graphLib = await import("../src/lib/lora-graph");
+  const sparse = await import("../src/lib/sparse-attention");
+  const sparseRun = await import("../src/lib/sparse-run");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "pika-h3-flex-fl2va.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "pika-h3-flex-fl2va.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  const shipped = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), "workflows", "comfyui-minimax-h3-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the Pika H3 Flex example is an API export");
+  assert(Object.keys(graph).length === 17, `Pika H3 Flex example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "UNETLoader",
+    "CLIPLoader",
+    "VAELoader",
+    "LoadImage",
+    "LoraLoaderModelOnly",
+    "MiniMaxH3ImageToVideo",
+    "KSamplerSelect",
+    "ManualSigmas",
+    "BasicGuider",
+    "RandomNoise",
+    "SamplerCustomAdvanced",
+    "VAEDecode",
+    "VAEDecodeAudio",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `Pika H3 Flex example includes ${name}`);
+  }
+  assert(classes.size === 15, `Pika H3 Flex example class count ${classes.size}`);
+  assert(
+    !classes.has("ComfyMathExpression") &&
+      !classes.has("PrimitiveFloat") &&
+      !classes.has("PrimitiveInt") &&
+      !classes.has("GetImageSize") &&
+      !classes.has("MarkdownNote") &&
+      !classes.has("BasicScheduler") &&
+      !classes.has("BlockSparseAttention"),
+    "the example leaves out the subgraph math, notes, the scheduler, and a baked-in sparse node"
+  );
+  assert(graph["1"]?.inputs?.unet_name === "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "the diffusion file is the FL2VA int8 trunk");
+  assert(graph["1"]?.inputs?.weight_dtype === "default", "UNETLoader weight dtype is default");
+  assert(graph["2"]?.inputs?.type === "minimax" && graph["2"]?.inputs?.device === "default", "CLIPLoader type is minimax");
+  assert(graph["2"]?.inputs?.clip_name === "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "the text encoder is the MiniMax H3 file");
+  assert(graph["3"]?.inputs?.vae_name === "minimax_h3_video_vae_int8_convrot.safetensors", "the video VAE is the int8 file");
+  assert(graph["4"]?.inputs?.vae_name === "minimax_h3_audio_vae_fp32.safetensors", "the audio VAE is the fp32 file");
+  assert(graph["16"]?.class_type === "LoraLoaderModelOnly", "node 16 is the Pika LoRA loader");
+  assert(graph["16"]?.inputs?.lora_name === "pika_h3_flex_fl2va_v1_bf16.safetensors", "the LoRA is the Pika H3 Flex FL2VA file");
+  assert(graph["16"]?.inputs?.strength_model === 1 && (graph["16"]?.inputs?.model as unknown[])?.[0] === "1", "the LoRA reads the diffusion loader at strength 1");
+  assert((graph["16"]?.inputs?.model as unknown[])?.[1] === 0, "the LoRA reads UNETLoader MODEL slot 0");
+  assert(graph["5"]?.inputs?.image === "star-dust-start.png" && graph["17"]?.inputs?.image === "star-dust-end.png", "the still filenames are placeholders");
+  assert(graph["6"]?.inputs?.width === 1344 && graph["6"]?.inputs?.height === 768 && graph["6"]?.inputs?.length === 124, "the export is 1344x768 and 124 frames");
+  assert((graph["6"]?.inputs?.first_frame as unknown[])?.[0] === "5" && (graph["6"]?.inputs?.first_frame as unknown[])?.[1] === 0, "first_frame reads LoadImage IMAGE slot 0");
+  assert((graph["6"]?.inputs?.last_frame as unknown[])?.[0] === "17" && (graph["6"]?.inputs?.last_frame as unknown[])?.[1] === 0, "last_frame reads the last-frame LoadImage");
+  assert((graph["6"]?.inputs?.clip as unknown[])?.[0] === "2" && (graph["6"]?.inputs?.vae as unknown[])?.[0] === "3", "conditioning reads CLIP and the video VAE");
+  assert(typeof graph["6"]?.inputs?.prompt === "string" && String(graph["6"]?.inputs?.prompt).includes("integrated_multimodal_description"), "the prompt is the template's MiniMax H3 example");
+  assert(graph["7"]?.inputs?.sampler_name === "lcm", "the sampler is lcm");
+  assert(
+    graph["8"]?.inputs?.sigmas === "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0",
+    "ManualSigmas is the 6-step distilled list"
+  );
+  assert(String(graph["8"]?.inputs?.sigmas).split(", ").length === 7, "the sigma list is six steps plus the terminal zero");
+  assert((graph["9"]?.inputs?.model as unknown[])?.[0] === "16" && (graph["9"]?.inputs?.conditioning as unknown[])?.[1] === 0, "the guider reads the Pika LoRA and conditioning slot 0");
+  assert(graph["10"]?.inputs?.noise_seed === 915756813683825, "the export seed is the template seed");
+  assert((graph["11"]?.inputs?.sigmas as unknown[])?.[0] === "8" && (graph["11"]?.inputs?.latent_image as unknown[])?.[0] === "6", "the sampler reads ManualSigmas and the latent");
+  assert((graph["11"]?.inputs?.latent_image as unknown[])?.[1] === 1 && (graph["11"]?.inputs?.noise as unknown[])?.[0] === "10", "latent is MiniMaxH3 slot 1 and noise is RandomNoise slot 0");
+  assert((graph["12"]?.inputs?.samples as unknown[])?.[0] === "11" && (graph["12"]?.inputs?.vae as unknown[])?.[0] === "3", "video decode uses the video VAE");
+  assert((graph["13"]?.inputs?.samples as unknown[])?.[0] === "11" && (graph["13"]?.inputs?.vae as unknown[])?.[0] === "4", "audio decode uses the audio VAE");
+  assert((graph["12"]?.inputs?.samples as unknown[])?.[1] === 0 && (graph["13"]?.inputs?.samples as unknown[])?.[1] === 0, "both decodes read SamplerCustomAdvanced slot 0");
+  assert(graph["14"]?.inputs?.fps === 24 && (graph["14"]?.inputs?.audio as unknown[])?.[0] === "13", "CreateVideo is 24 fps with the decoded audio");
+  assert(graph["14"]?.inputs?.images && graph["15"]?.inputs?.filename_prefix === "video/Pika_H3_Flex_FL2VA", "SaveVideo keeps the template prefix");
+  assert((graph["15"]?.inputs?.video as unknown[])?.[0] === "14" && graph["15"]?.class_type === "SaveVideo", "SaveVideo reads CreateVideo");
+  const shippedH3 = Object.values(shipped).find((node) => node.class_type === "MiniMaxH3ImageToVideo");
+  for (const key of Object.keys(shippedH3?.inputs ?? {})) {
+    assert(Object.prototype.hasOwnProperty.call(graph["6"]?.inputs ?? {}, key), `MiniMaxH3ImageToVideo keeps the shipped input ${key}`);
+  }
+  assert(Object.prototype.hasOwnProperty.call(graph["6"]?.inputs ?? {}, "last_frame"), "this graph also connects last_frame");
+  const shippedSampler = Object.values(shipped).find((node) => node.class_type === "SamplerCustomAdvanced");
+  for (const key of ["noise", "guider", "sampler", "sigmas", "latent_image"]) {
+    assert(Object.prototype.hasOwnProperty.call(shippedSampler?.inputs ?? {}, key), `the shipped sampler names ${key}`);
+    assert(Object.prototype.hasOwnProperty.call(graph["11"]?.inputs ?? {}, key), `this sampler names ${key}`);
+  }
+
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `Pika H3 Flex mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "16" && valid.map.model[0]?.output === 0,
+    "Pika H3 Flex names the LoRA loader, not the diffusion loader"
+  );
+  assert(graph["16"]?.class_type === "LoraLoaderModelOnly", "the model anchor is LoraLoaderModelOnly");
+  assert(loras.workflowLoadsLoras("custom:pika-h3-flex-fl2va", valid.map.model), "a named model loads LoRAs");
+  assert(valid.map.prompt?.node === "6" && valid.map.prompt.input === "prompt", "the prompt is MiniMaxH3ImageToVideo.prompt");
+  assert(valid.map.seed?.node === "10" && valid.map.seed.input === "noise_seed", "the seed is RandomNoise.noise_seed");
+  assert(valid.map.steps === null && valid.map.cfg === null, "steps and CFG stay unnamed");
+  assert(valid.map.negativePrompt === null, "there is no negative prompt");
+  assert(valid.map.endImage?.node === "17" && valid.map.endImage.optional === true, "the last frame is an optional end still");
+  assert(!custom.customGraphRequiresEndImage(valid.map.endImage), "a shot with no end still still runs");
+  assert(valid.map.frames?.node === "6" && valid.map.frames.input === "length", "frames write the latent length");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "17n+5", "frames use 24 fps and 17n+5");
+  assert(valid.map.frames?.min === 5 && valid.map.frames.max === 124, "frame bounds are the node minimum and the five second cap");
+  assert(valid.map.size?.snap === 32 && valid.map.size.maxWidth === 1344 && valid.map.size.maxHeight === 768, "size snaps to 32 inside 1344x768");
+  assert(valid.map.output.node === "15", "the video is read from SaveVideo");
+  assert(valid.map.lowMemory?.maxFrames === 22 && valid.map.lowMemory.maxWidth === 864 && valid.map.lowMemory.maxHeight === 480, "low memory matches the shipped H3 cap");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 39, "one second becomes 39 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 107, "four seconds become 107 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.frames!.max) === 124, "five seconds become 124 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 124, "a longer shot stays at 124 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.lowMemory!.maxFrames) === 22, "the low-memory cap is 22 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(low.changes && /22/.test(low.text) && /864×480/.test(low.text), "low memory caps frames and the box");
+  const promptBefore = graph["6"]?.inputs?.prompt;
+  const sigmasBefore = graph["8"]?.inputs?.sigmas;
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "integrated_multimodal_description: A lantern over the water.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["5"]?.inputs?.image === "harbor.png", "injection writes the start image");
+  assert(injected["6"]?.inputs?.prompt === "integrated_multimodal_description: A lantern over the water.", "injection writes the prompt");
+  assert(injected["6"]?.inputs?.prompt !== promptBefore, "the template prompt is replaced");
+  assert(injected["10"]?.inputs?.noise_seed === 4242, "injection writes the seed");
+  assert(injected["6"]?.inputs?.length === 107, "four seconds write 107 frames");
+  assert(injected["6"]?.inputs?.width === 1344 && injected["6"]?.inputs?.height === 768, "1920x1080 fits in 1344x768");
+  assert((injected["6"]?.inputs?.first_frame as unknown[])?.[0] === "5", "the first frame stays connected");
+  assert(!injected["17"] && !Object.prototype.hasOwnProperty.call(injected["6"]?.inputs ?? {}, "last_frame"), "a shot with no end still drops the last frame");
+  assert(graph["17"]?.inputs?.image === "star-dust-end.png" && (graph["6"]?.inputs?.last_frame as unknown[])?.[0] === "17", "injection does not change the export");
+  assert(injected["8"]?.inputs?.sigmas === sigmasBefore && injected["7"]?.inputs?.sampler_name === "lcm", "injection does not rewrite the distilled sample");
+  assert(injected["16"]?.inputs?.lora_name === "pika_h3_flex_fl2va_v1_bf16.safetensors", "injection does not rewrite the Pika LoRA");
+  assert(injected["14"]?.inputs?.fps === 24 && (injected["14"]?.inputs?.audio as unknown[])?.[0] === "13", "CreateVideo stays at 24 fps with audio");
+  const withEnd = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    endImageName: "dusk.png",
+    prompt: "a lantern",
+    seed: 7,
+    durationSec: 5,
+    width: 640,
+    height: 480,
+    lowMemory: false,
+  });
+  assert(withEnd["17"]?.inputs?.image === "dusk.png" && (withEnd["6"]?.inputs?.last_frame as unknown[])?.[0] === "17", "an end still is written and last_frame stays connected");
+  assert(withEnd["6"]?.inputs?.length === 124 && withEnd["6"]?.inputs?.width === 640 && withEnd["6"]?.inputs?.height === 480, "five seconds stay 124 frames, and a still inside the box is not enlarged");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 5,
+    width: 1920,
+    height: 1080,
+    lowMemory: true,
+  });
+  assert(small["6"]?.inputs?.width === 864 && small["6"]?.inputs?.height === 480, "low memory fits 1920x1080 inside 864x480");
+  assert(small["6"]?.inputs?.length === 22, "low memory caps five seconds at 22 frames");
+  assert(!small["17"], "low memory still drops a missing end still");
+  const inside = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 640,
+    height: 480,
+    lowMemory: true,
+  });
+  assert(inside["6"]?.inputs?.width === 640 && inside["6"]?.inputs?.height === 480, "a still inside the low-memory box is not enlarged");
+  const snapped = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 4,
+    width: 1000,
+    height: 600,
+    lowMemory: false,
+  });
+  assert(snapped["6"]?.inputs?.width === 992 && snapped["6"]?.inputs?.height === 608, "sides snap to 32");
+  let requiredThrew = false;
+  try {
+    custom.injectCustomWorkflow(valid.nodes, { ...valid.map, endImage: { node: "17", input: "image" } }, {
+      imageName: "harbor.png",
+      prompt: "a lantern",
+      seed: 1,
+      durationSec: 4,
+      width: 640,
+      height: 480,
+      lowMemory: false,
+    });
+  } catch (err) {
+    requiredThrew = err instanceof Error && /no filename/.test(err.message);
+  }
+  assert(requiredThrew, "an end image without optional still requires a filename");
+  const skipped = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 20, cfg: 1 });
+  assert(skipped.workflow === valid.nodes, "unnamed steps and CFG are not written");
+  assert(skipped.applied.steps == null && skipped.applied.cfg == null, "the sampler result records that nothing was written");
+  assert(skipped.workflow["8"]?.inputs?.sigmas === sigmasBefore && skipped.workflow["7"]?.inputs?.sampler_name === "lcm", "the distilled schedule stays");
+  assert(
+    skipped.notes.some((note) => /Steps 20/.test(note) && /steps input/.test(note)) &&
+      skipped.notes.some((note) => /CFG 1/.test(note) && /cfg input/.test(note)),
+    "the job note names the unused step count and CFG"
+  );
+  const withLora = graphLib.injectModelLoras(valid.nodes, [{ name: "example.safetensors", strength: 0.8 }], valid.map.model);
+  assert(withLora["lora_16_1"]?.inputs?.model?.[0] === "16" && withLora["lora_16_1"]?.inputs?.lora_name === "example.safetensors", "a LoRA list is inserted after the Pika LoRA");
+  assert(withLora["lora_16_1"]?.inputs?.strength_model === 0.8, "the user LoRA keeps its strength");
+  assert(withLora["16"]?.inputs?.lora_name === "pika_h3_flex_fl2va_v1_bf16.safetensors" && withLora["16"]?.inputs?.model?.[0] === "1", "the Pika LoRA still reads the diffusion loader");
+  assert(withLora["9"]?.inputs?.model?.[0] === "lora_16_1", "the guider reads the user LoRA, after the Pika LoRA");
+  const sparked = sparse.applySparseMode(valid.nodes, "spark", { kind: "custom", anchors: valid.map.model });
+  assert(sparked.applied && sparked.notes.length === 0, "spark inserts on the model anchor");
+  const sparkId = Object.keys(sparked.workflow).find((id) => sparked.workflow[id]?.class_type === "BlockSparseAttention");
+  assert(sparkId && sparked.workflow[sparkId]?.inputs?.model?.[0] === "16", "spark reads the Pika LoRA output");
+  assert(sparked.workflow[sparkId!]?.inputs?.selection === "spark-attn", "the inserted node uses spark-attn");
+  assert(sparked.workflow["9"]?.inputs?.model?.[0] === sparkId && sparked.workflow["16"]?.inputs?.model?.[0] === "1", "the guider reads spark, and the Pika LoRA stays on the diffusion loader");
+  const chained = sparse.applySparseMode(withLora, "spark", { kind: "custom", anchors: valid.map.model });
+  const chainedId = Object.keys(chained.workflow).find((id) => chained.workflow[id]?.class_type === "BlockSparseAttention");
+  assert(chained.applied && chained.workflow[chainedId!]?.inputs?.model?.[0] === "lora_16_1", "spark sits after the user LoRA chain");
+  assert(chained.workflow["9"]?.inputs?.model?.[0] === chainedId && chained.workflow["lora_16_1"]?.inputs?.model?.[0] === "16", "the chain is diffusion, Pika LoRA, user LoRA, then spark");
+  const noted = custom.noteFromGraph({
+    id: "custom:pika-h3-flex-fl2va",
+    slug: "pika-h3-flex-fl2va",
+    apiFile: "data/workflows/pika-h3-flex-fl2va.api.json",
+    mapFile: "data/workflows/pika-h3-flex-fl2va.map.json",
+    nodes: valid.nodes,
+    map: valid.map,
+  });
+  assert(!noted.needsEndImage && noted.endImageOptional && noted.loadsLoras && !noted.sendsSteps && !noted.sendsCfg, "the note keeps the optional end still and does not send steps or CFG");
+  const sent = custom.formatCustomProviderNote(noted, {
+    modelName: "ComfyUI",
+    lowMemory: false,
+    hasEndImage: true,
+    hasCharacterSheet: false,
+    serverNote: "server.",
+  });
+  const skippedNote = custom.formatCustomProviderNote(noted, {
+    modelName: "ComfyUI",
+    lowMemory: true,
+    hasEndImage: false,
+    hasCharacterSheet: false,
+    serverNote: "server.",
+  });
+  assert(/end image is sent/.test(sent.providerNote), "a shot with an end still says it is sent");
+  assert(/no end still/.test(skippedNote.providerNote) && /still runs/.test(skippedNote.providerNote), "a shot with no end still still runs");
+  assert(/864×480/.test(skippedNote.providerNote) && /22/.test(skippedNote.providerNote), "the low-memory note names the cap");
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-pika-h3-flex.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, { output?: string[]; input?: { required?: Record<string, unknown> } }>;
+  const slotOf = (name: string, index: number) => objectInfo[name]?.output?.[index];
+  assert(slotOf("UNETLoader", 0) === "MODEL" && slotOf("LoraLoaderModelOnly", 0) === "MODEL", "diffusion and LoRA slot 0 are MODEL");
+  assert(slotOf("CLIPLoader", 0) === "CLIP" && slotOf("VAELoader", 0) === "VAE", "CLIP and VAE are slot 0");
+  assert(slotOf("LoadImage", 0) === "IMAGE" && slotOf("MiniMaxH3ImageToVideo", 0) === "CONDITIONING", "the image and conditioning slots match the wires");
+  assert(slotOf("MiniMaxH3ImageToVideo", 1) === "LATENT" && slotOf("ManualSigmas", 0) === "SIGMAS", "latent is slot 1 and sigmas are slot 0");
+  assert(slotOf("KSamplerSelect", 0) === "SAMPLER" && slotOf("BasicGuider", 0) === "GUIDER" && slotOf("RandomNoise", 0) === "NOISE", "sampler, guider, and noise are slot 0");
+  assert(slotOf("SamplerCustomAdvanced", 0) === "LATENT" && slotOf("VAEDecode", 0) === "IMAGE" && slotOf("VAEDecodeAudio", 0) === "AUDIO", "the decode reads the sampler's first latent");
+  assert(slotOf("CreateVideo", 0) === "VIDEO" && slotOf("SaveVideo", 0) === "VIDEO", "SaveVideo reads CreateVideo slot 0");
+  assert(objectInfo.ManualSigmas?.input?.required && "sigmas" in objectInfo.ManualSigmas.input.required, "ManualSigmas names sigmas");
+  assert(objectInfo.MiniMaxH3ImageToVideo?.input?.required && "prompt" in objectInfo.MiniMaxH3ImageToVideo.input.required, "the conditioning node names prompt");
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "pika_h3_flex_fl2va_v1_bf16.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("minimax_h3_fl2va"))?.folder === "models/diffusion_models", "the trunk is a diffusion file");
+  assert(slots.find((slot) => slot.filename.startsWith("qwen3vl"))?.folder === "models/text_encoders", "the text encoder is a text-encoder file");
+  assert(slots.find((slot) => slot.filename.includes("video_vae"))?.folder === "models/vae", "the video VAE is a VAE file");
+  assert(slots.find((slot) => slot.filename.includes("audio_vae"))?.folder === "models/vae", "the audio VAE is a VAE file");
+  assert(slots.find((slot) => slot.input === "lora_name")?.folder === "models/loras", "the Pika LoRA is a LoRA-folder file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
+  assert(
+    ready.ok,
+    `Pika H3 Flex fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+  const badAnchor = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: [{ node: "15", output: 0 }],
+  });
+  assert(!badAnchor.ok && badAnchor.missingNodes.some((issue) => /not MODEL/.test(issue.nextStep)), "SaveVideo is not a MODEL anchor");
+  const noLcm = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  noLcm.KSamplerSelect.input.required.sampler_name = [["euler", "res_multistep"], {}];
+  const badSampler = readiness.checkComfyReadiness(graph, noLcm, slots, { source: "custom" });
+  const samplerText = badSampler.inputBlocks.map((issue) => issue.nextStep).join("\n");
+  assert(!badSampler.ok && badSampler.blocksQueue, "a sampler list without lcm blocks the queue");
+  assert(samplerText.includes("lcm") && samplerText.includes("sampler_name"), `the sampler failure names lcm\n${samplerText}`);
+
+  const absent = structuredClone(objectInfo);
+  delete absent.ManualSigmas;
+  delete absent.LoraLoaderModelOnly;
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing Pika H3 Flex nodes block the queue");
+  for (const name of ["ManualSigmas", "LoraLoaderModelOnly"]) {
+    const text = missingNodes.missingNodes.find((issue) => issue.classType === name)?.nextStep ?? "";
+    assert(/Update ComfyUI/.test(text) && /does not install nodes/.test(text), `a missing core node says to update ComfyUI\n${text}`);
+    assert(!/git clone/.test(text), "a core node is not a custom pack");
+  }
+  assert(!/VAEDecode/.test(missingNodes.missingNodes.map((issue) => issue.classType).join(" ")), "core nodes that the fixture still lists are not missing");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.CLIPLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  bareFiles.LoraLoaderModelOnly.input.required.lora_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  for (const filename of [
+    "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "minimax_h3_video_vae_int8_convrot.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "pika_h3_flex_fl2va_v1_bf16.safetensors",
+  ]) {
+    assert(fileText.includes(filename), `missing-file text names ${filename}`);
+  }
+  assert(
+    fileText.includes("models/diffusion_models") &&
+      fileText.includes("models/text_encoders") &&
+      fileText.includes("models/vae") &&
+      fileText.includes("models/loras"),
+    "the file note names the four folders"
+  );
+  assert(/does not download weights/.test(fileText), "the file note does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:pika-h3-flex-fl2va", missingFiles, {
+    title: "Pika H3 Flex first-last image-to-video (example)",
+    file: "data/workflows/pika-h3-flex-fl2va.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && /MISSING/.test(fileTable), "the check table fails the missing weights");
+  assert(fileTable.includes("pika_h3_flex_fl2va_v1_bf16.safetensors") && fileTable.includes("minimax_h3_fl2va_pruned_int8_convrot.safetensors"), "the weight table names the LoRA and the trunk");
+  const noSpark = structuredClone(objectInfo);
+  delete noSpark.BlockSparseAttention;
+  const sparkRow = readiness.workflowCheckFromReadiness("custom:pika-h3-flex-fl2va", ready, {
+    title: "Pika H3 Flex first-last image-to-video (example)",
+    file: "data/workflows/pika-h3-flex-fl2va.api.json",
+  });
+
+  const pikaData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-pika-h3-flex-"));
+  const workflowDir = path.join(pikaData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "pika-h3-flex-fl2va.api.json"), path.join(workflowDir, "pika-h3-flex-fl2va.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "pika-h3-flex-fl2va.map.json"), path.join(workflowDir, "pika-h3-flex-fl2va.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = pikaData;
+  assert(files.listCustomGraphSlugs().includes("pika-h3-flex-fl2va"), "the slug is listed from data/workflows");
+  const described = files.describeCustomGraph("custom:pika-h3-flex-fl2va");
+  assert(
+    described.ok && described.readsPrompt && described.loadsLoras && described.endImageOptional && !described.needsEndImage && !described.sendsSteps && !described.sendsCfg && described.outputNode === "15",
+    "the loaded graph reads the prompt, loads LoRAs, keeps the end still optional, and saves from node 15"
+  );
+  assert(sparseRun.workflowWouldApplySpark("custom:pika-h3-flex-fl2va"), "spark applies because the mapping names a model and the graph has no sparse node");
+  const sparkBlocked = sparseRun.applySparkCheck([sparkRow], noSpark);
+  assert(sparkBlocked[0] && !sparkBlocked[0].ok && /BlockSparseAttention/.test(sparkBlocked[0].missingNodes.map((issue) => issue.nextStep).join("\n")), "spark on this graph requires BlockSparseAttention");
+  const sparkPass = sparseRun.applySparkCheck([sparkRow], objectInfo);
+  assert(sparkPass[0]?.ok, "a fixture that lists spark-attn passes the spark check");
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("pika h3 flex check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: pikaData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:pika-h3-flex-fl2va"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when Pika H3 Flex nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing Pika H3 Flex nodes");
+    assert(nodeOut.includes("ManualSigmas") && nodeOut.includes("LoraLoaderModelOnly"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(/does not install nodes/.test(nodeOut) && /Update ComfyUI/.test(nodeOut), "comfy:check says to update ComfyUI");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:pika-h3-flex-fl2va"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0, `comfy:check should fail when Pika H3 Flex weights are missing\n${fileOut}`);
+    assert(/Result: fail/.test(fileOut) && fileOut.includes("pika_h3_flex_fl2va_v1_bf16.safetensors"), `comfy:check names the LoRA\n${fileOut}`);
+    assert(fileOut.includes("minimax_h3_fl2va_pruned_int8_convrot.safetensors") && fileOut.includes("qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"), "comfy:check names the trunk and the text encoder");
+    assert(fileOut.includes("minimax_h3_video_vae_int8_convrot.safetensors") && fileOut.includes("minimax_h3_audio_vae_fp32.safetensors"), "comfy:check names both VAEs");
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download Pika H3 Flex weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:pika-h3-flex-fl2va"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the Pika H3 Flex fixture\n${passOut}`);
+    served = JSON.stringify(noSpark);
+    const sparkCli = await runCli(["--url", url, "--workflow", "custom:pika-h3-flex-fl2va", "--sparse", "spark"]);
+    const sparkOut = `${sparkCli.stdout}\n${sparkCli.stderr}`;
+    assert(sparkCli.status !== 0 && sparkOut.includes("BlockSparseAttention") && /v0\.48\.0/.test(sparkOut), `comfy:check --sparse spark fails without the node\n${sparkOut}`);
+    served = JSON.stringify(objectInfo);
+    const sparkOk = await runCli(["--url", url, "--workflow", "custom:pika-h3-flex-fl2va", "--sparse", "spark"]);
+    const sparkOkOut = `${sparkOk.stdout}\n${sparkOk.stderr}`;
+    assert(sparkOk.status === 0 && /Result: pass/.test(sparkOkOut), `comfy:check --sparse spark should pass when spark-attn is listed\n${sparkOkOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(pikaData, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await checkPreflight();
   await checkComfyObjectInfo();
@@ -6628,6 +7079,7 @@ async function main() {
   await checkPiH3Example();
   await checkFreeVideoExample();
   await checkSteppeH3Example();
+  await checkPikaH3FlexExample();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");

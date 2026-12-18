@@ -1150,9 +1150,16 @@ function folderForLiteral(classType: string, input: string): string | null {
     if (classType === "UpscaleModelLoader") return UPSCALE;
     return DIFFUSION;
   }
-  // --lora still checks only LoraLoaderModelOnly. The Vimoo distilled adapter is
-  // already named in the export, so the check treats that one filename as a model file.
-  if (input === "lora_name" && classType === "VimooDistilledLoRALoader") return LORA_FOLDER;
+  // A LoRA filename already written in the export is a model file.
+  // Vimoo uses VimooDistilledLoRALoader. A core LoraLoaderModelOnly that names
+  // a file, such as the Pika H3 Flex LoRA, is the same check.
+  // --lora still checks extra names the user asks for, against that node's list.
+  if (
+    input === "lora_name" &&
+    (classType === "VimooDistilledLoRALoader" || classType === "LoraLoaderModelOnly")
+  ) {
+    return LORA_FOLDER;
+  }
   // ComfyUI-piFlow lists LakonLab adapters from the LoRA folder. The input is adapter_name.
   if (input === "adapter_name" && classType === "Load LakonLab Adapter") return LORA_FOLDER;
   return null;
