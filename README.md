@@ -144,7 +144,7 @@ The template lists those four files at about 19.53 GB, 14.61 GB, 2.62 GB, and 57
 
 The MiniMax H3 weights use the [MiniMax H3 Community License Agreement](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE), not MIT. That agreement has conditions you must read before commercial use. The grant is limited to the Applicable Territory. The European Union, the United Kingdom, the Republic of Korea, and the United States are excluded unless MiniMax grants a separate license. Commercial products and services that generate more than 20 million US dollars in yearly revenue need prior written authorization from MiniMax. The agreement's additional note says the Qwen3-VL-32B encoder is Apache 2.0. Star Dust ships only the graph JSON. That JSON stays under this project's MIT license.
 
-A 4-step draft for these same FL2VA weights is [pi-H3 1.5 4-step image-to-video](#pi-h3-15-4-step-image-to-video). It needs the ComfyUI-piFlow custom nodes. Use it to iterate on a shot, then render that shot on this graph. A low-resolution pass that Steppe then upscales is [MiniMax H3 Steppe image-to-video](#minimax-h3-steppe-image-to-video).
+A 4-step draft for these same FL2VA weights is [pi-H3 1.5 4-step image-to-video](#pi-h3-15-4-step-image-to-video). It needs the ComfyUI-piFlow custom nodes. Use it to iterate on a shot, then render that shot on this graph. A 6-step distilled first-and-last graph on the same weights, using only core nodes, is [Pika H3 Flex first-last image-to-video](#pika-h3-flex-first-last-image-to-video). A low-resolution pass that Steppe then upscales is [MiniMax H3 Steppe image-to-video](#minimax-h3-steppe-image-to-video).
 
 A pinned character sheet is sent only when the call has a reference-image input. Mock, the shipped ComfyUI workflows, and the default fal and Replicate calls do not. The face will not match the sheet.
 
@@ -615,6 +615,44 @@ The low-memory preset caps the sampled length at 22 frames, which plays as 39 fr
 
 The Steppe weights are under the MiniMax H3 Community License Agreement, the same agreement the shipped MiniMax H3 graph names. ComfyUI-Steppe's code is MIT. Star Dust ships no weights. The graph JSON stays under this project's MIT license.
 
+### Pika H3 Flex first-last image-to-video
+
+`examples/workflows/pika-h3-flex-fl2va.api.json` and `examples/workflows/pika-h3-flex-fl2va.map.json` are an API copy of [templates/video_pika_h3_flex_fl2va.json](https://github.com/Comfy-Org/workflow_templates/blob/eabca39e45ea28b45ebba760e0d39aad3433acfb/templates/video_pika_h3_flex_fl2va.json) from [workflow_templates](https://github.com/Comfy-Org/workflow_templates) commit `eabca39e45ea28b45ebba760e0d39aad3433acfb` (10 Dec 2026). The source is the UI save, with a `nodes` array and one subgraph titled Image to Video (Pika H3 Flex). This copy is the API export, flattened the way Export (API) expands a subgraph. Copy both files into `data/workflows/` and pick `custom:pika-h3-flex-fl2va`.
+
+This is a 6-step distilled first-and-last image-to-video path for MiniMax H3, with synchronized audio. The shipped MiniMax H3 graph stays the 20-step render. This copy uses the template's LCM sampler and its fixed sigma list. The nodes are ComfyUI core: `UNETLoader`, `LoraLoaderModelOnly`, `CLIPLoader` with type `minimax`, two `VAELoader` nodes, two `LoadImage` nodes, `MiniMaxH3ImageToVideo`, `KSamplerSelect` (`lcm`), `ManualSigmas`, `BasicGuider`, `RandomNoise`, `SamplerCustomAdvanced`, `VAEDecode`, `VAEDecodeAudio`, `CreateVideo`, and `SaveVideo`. Star Dust does not install nodes and does not download weights.
+
+`MiniMaxH3ImageToVideo` was added in ComfyUI 0.30.0. This graph loads the int8 video VAE, and that loader support was added in ComfyUI 0.31.0. Use ComfyUI 0.31.0 or later, the same floor as the shipped MiniMax H3 graph. `ManualSigmas` and `LoraLoaderModelOnly` are older core nodes. Sparse attention set to spark inserts `BlockSparseAttention`, which needs ComfyUI v0.48.0 or newer. The export itself does not include that node.
+
+The subgraph's `ComfyMathExpression`, `PrimitiveFloat`, `PrimitiveInt`, `GetImageSize`, and `MarkdownNote` nodes are left out. The template's duration float is 5 seconds. The expression snaps that onto the 17k+5 grid at 24 fps, which is 124 frames. This copy writes `length` as 124, so the shot can set it. Width and height are written on `MiniMaxH3ImageToVideo`. The template's outer size is 1344×768, the same 768p box as the shipped graph. The inner widgets are 864×1536 because `GetImageSize` reads the template's portrait still. This copy does not keep that still's size. The template images are `ref_popart_woman.png` and `lastP_spin_jump_hole.png`. This copy uses `star-dust-start.png` and `star-dust-end.png`, the same kind of placeholder as the other examples.
+
+The four base files are the ones the shipped MiniMax H3 graph loads, from [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3). The fifth file is the Pika H3 Flex LoRA from that same repo, `pika_h3_flex_fl2va_v1_bf16.safetensors`, at strength 1. Put it in `models/loras/`:
+
+```
+ComfyUI/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+ComfyUI/models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
+ComfyUI/models/vae/minimax_h3_video_vae_int8_convrot.safetensors
+ComfyUI/models/vae/minimax_h3_audio_vae_fp32.safetensors
+ComfyUI/models/loras/pika_h3_flex_fl2va_v1_bf16.safetensors
+```
+
+```bash
+npm run comfy:check -- --url http://127.0.0.1:8188 --workflow custom:pika-h3-flex-fl2va
+```
+
+The check names a core node class that `/object_info` does not list, including `ManualSigmas`, `LoraLoaderModelOnly`, and `MiniMaxH3ImageToVideo`, and says to update ComfyUI. It names a weight filename the loader's list does not include, including `pika_h3_flex_fl2va_v1_bf16.safetensors` in `models/loras`. The check does not install nodes and does not download the files.
+
+The mapping writes the start image on the first-frame `LoadImage`. It writes the prompt on `MiniMaxH3ImageToVideo` `prompt`. The export keeps the template's example prompt, in the detailed MiniMax H3 format (`integrated_multimodal_description`, `overall_soundscape`, `non_diegetic_music`). Star Dust replaces it with the shot prompt. Write the shot prompt in that form. It writes the seed on `RandomNoise` `noise_seed`. The export's seed is 915756813683825, the seed the template runs. `endImage` is optional. A shot with an end still writes that file on the last-frame `LoadImage`, and `last_frame` stays connected. That is first-and-last. A shot with no end still leaves that LoadImage out of the prompt and drops `last_frame`. The first frame stays, and the shot still runs. The node stretches the first frame to the canvas. It center-crops a last frame onto that same canvas. This is not a character lock. Identity can still drift.
+
+`width` and `height` are multiples of 32. The mapping fits the still inside 1344×768 and snaps the sides to 32. A still that is already smaller is not enlarged. The mapping writes `length` at 24 fps, rule `17n+5`, at least 5 frames, capped at 124. 124 frames is about five seconds, the template duration and the cap on the shipped MiniMax H3 graph. One second becomes 39 frames. Four seconds become 107. Five seconds become 124. A longer shot stays at 124. `fps` on `CreateVideo` stays 24. The mapping's `fps` only turns shot seconds into a frame count.
+
+`KSamplerSelect` stays `lcm`. `ManualSigmas` stays `1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0`, six steps and a terminal zero. The mapping does not name steps or CFG. `BasicGuider` has no CFG input, and `ManualSigmas` has no step count. A step count or CFG set on the project or the shot is left off the graph, and the job note says so. `CreateVideo` stays at the template widgets: fps 24, the decoded audio connected, bit depth `auto`, color space `sRGB`, chroma subsampling `auto`, codec `none`. `SaveVideo` stays `video/Pika_H3_Flex_FL2VA`, format `auto`, codec `auto`. The graph decodes the audio latent and writes it into the mp4. The stitch keeps that audio when the file has an audio stream.
+
+The mapping names `LoraLoaderModelOnly` node `16`, the Pika H3 Flex LoRA's MODEL output. A LoRA list on the shot or the project is inserted after that output, so it runs after the Pika LoRA. Sparse attention set to spark inserts `BlockSparseAttention` method `spark-attn` after that same output, and after the user LoRA chain. The Pika LoRA stays on the diffusion loader. Star Dust ships no extra LoRA file.
+
+The low-memory preset fits the still inside 864×480, the shipped graph's 0.4 megapixel 16:9 size, and caps the length at 22 frames (just under one second). The same weights are still loaded on that preset. It does not unload the Pika LoRA.
+
+The Pika H3 Flex LoRA and the MiniMax H3 weights are under the [MiniMax H3 Community License Agreement](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE), not MIT. The agreement's license date is August 2, 2026. The grant is limited to the Applicable Territory. The European Union, the United Kingdom, the Republic of Korea, and the United States are excluded unless MiniMax grants a separate license. Commercial products and services that generate more than 20 million US dollars in yearly revenue need prior written authorization from MiniMax. The agreement's additional note says the Qwen3-VL-32B encoder is Apache 2.0. Star Dust ships no weights. The graph JSON stays under this project's MIT license.
+
 A bad mapping is refused in full. A wrong node id, a missing input, a wired input, and a bad length rule are all reported together. Star Dust does not run part of a broken mapping. An input that is already connected to another node is an error, because Star Dust writes a value and does not rewire the graph. An optional end image is the exception for a shot that has no end still: that LoadImage and the wire that reads it are left out of the prompt. The rest of the graph is not rewired.
 
 The id shows up next to the shipped graphs in Providers, on the project, and on a shot. A shot list stores `custom:<slug>`. Shipped graphs in that file stay their titles. If the files have been removed, the shot fails and names the slug. It does not fall back to SVD or to another shipped graph.
@@ -808,7 +846,7 @@ src/lib/conform.ts       one frame rate and size; Smooth frame rate is optional 
 src/lib/comfy-readiness.ts  ComfyUI node, model-file, and required-input check before a shot is queued
 fixtures/comfyui/        object_info fixtures for that check. No live server.
 docs/shotlist-schema.md  fields in that file
-examples/                Harbor dusk shot list, and examples/workflows for custom ComfyUI graphs (Wan 2.2 TI2V-5B, Vimoo-1.0-Lite TI2V Distilled, PAN 2 int8 image-to-video, FastPAN2 image-to-video, HunyuanVideo 1.5 720p image-to-video, MiniMax H3 Steppe image-to-video)
+examples/                Harbor dusk shot list, and examples/workflows for custom ComfyUI graphs (Wan 2.2 TI2V-5B, Vimoo-1.0-Lite TI2V Distilled, PAN 2 int8 image-to-video, FastPAN2 image-to-video, HunyuanVideo 1.5 720p image-to-video, MiniMax H3 Steppe image-to-video, Pika H3 Flex first-last image-to-video)
 src/lib/contact-sheet.ts ffmpeg contact sheet for a stitch and for that zip
 src/lib/mixed-pass.ts    names free clips and out-of-date shots before a stitch
 workflows/               shipped ComfyUI graphs (SVD, Wan 2.2 TI2V-5B, Wan 2.2 14B FLF2V, LTX-2.3, LTX-2.5, MiniMax H3) and the optional pack plan
