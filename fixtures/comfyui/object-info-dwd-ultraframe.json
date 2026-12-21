@@ -1,0 +1,282 @@
+{
+  "UNETLoader": {
+    "input": {
+      "required": {
+        "unet_name": [["minimax_h3_ref2va_pruned_int8_convrot.safetensors"], {}],
+        "weight_dtype": [["default", "fp8_e4m3fn", "fp8_e4m3fn_fast", "fp8_e5m2"], {}]
+      }
+    },
+    "output": ["MODEL"],
+    "name": "UNETLoader",
+    "output_node": false
+  },
+  "DWDUltraFrameLoader": {
+    "input": {
+      "required": {
+        "model": ["MODEL", {}],
+        "adapter_name": [["DWD_Ultraframe.safetensors"], {}],
+        "adapter_strength": ["FLOAT", { "default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05 }],
+        "shift_video": ["FLOAT", { "default": 12.0, "min": 1.0, "max": 20.0, "step": 0.5 }],
+        "shift_audio": ["FLOAT", { "default": 6.0, "min": 1.0, "max": 12.0, "step": 0.5 }],
+        "enable_sparse_attention": ["BOOLEAN", { "default": true }]
+      },
+      "optional": {
+        "dense_blocks": ["STRING", { "default": "0, 1" }],
+        "sparse_tau": ["FLOAT", { "default": 1.0, "min": 0.0, "max": 2.5, "step": 0.05 }],
+        "sparse_start_percent": ["FLOAT", { "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05 }],
+        "auto_download_if_missing": ["BOOLEAN", { "default": true }],
+        "attention_preset": [["Fast Sparse (dense 0,1 | tau 1.0 — Fastest)", "Realism Dense10 (dense 0..3,44..49 | tau 0.70 | start 0.25 — Slower on Long Clips)", "Full Dense (All 50 Blocks — Max Realism, Slowest)", "Custom (use dense_blocks / tau / start below)"], {}]
+      }
+    },
+    "output": ["MODEL"],
+    "name": "DWDUltraFrameLoader",
+    "output_node": false
+  },
+  "CLIPLoader": {
+    "input": {
+      "required": {
+        "clip_name": [["qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"], {}],
+        "type": [["stable_diffusion", "wan", "minimax", "ltxv"], {}]
+      },
+      "optional": {
+        "device": [["default", "cpu"], {}]
+      }
+    },
+    "output": ["CLIP"],
+    "name": "CLIPLoader",
+    "output_node": false
+  },
+  "VAELoader": {
+    "input": {
+      "required": {
+        "vae_name": [["minimax_h3_video_vae_fp16.safetensors", "minimax_h3_audio_vae_fp32.safetensors"], {}]
+      }
+    },
+    "output": ["VAE"],
+    "name": "VAELoader",
+    "output_node": false
+  },
+  "LatentUpscaleModelLoader": {
+    "input": {
+      "required": {
+        "model_name": [["h3_upscaler_lms_v0.1.safetensors"], {}]
+      }
+    },
+    "output": ["LATENT_UPSCALE_MODEL"],
+    "name": "LatentUpscaleModelLoader",
+    "output_node": false
+  },
+  "DWDUltraFrameConfig": {
+    "input": {
+      "required": {
+        "mode": [["2+1 Fast (3 steps — Recommended)", "3+1 Cinema (4 steps — Max Quality)", "1+1 Draft (2 steps — Ultra-Fast)"], {}],
+        "resolution_preset": [["Portrait 2K (1440x2560 <- 768x1344)", "Landscape 1080p (1920x1088 <- 1344x768)", "Landscape 2K (2560x1440 <- 1344x768)", "Portrait 1080p (1088x1920 <- 768x1344)", "Square 2K (1440x1440 <- 768x768)", "RTX 3090 / 24GB Portrait 1080p (1088x1920 <- 576x1024)", "RTX 3090 / 24GB Landscape 1080p (1920x1088 <- 1024x576)", "RTX 3090 / 24GB Fast 720p (1280x704 <- 640x352)", "Custom (use Low-Res & High-Res below)"], {}],
+        "low_res_width": ["INT", { "default": 768, "min": 256, "max": 2048, "step": 32 }],
+        "low_res_height": ["INT", { "default": 1344, "min": 256, "max": 2048, "step": 32 }],
+        "high_res_width": ["INT", { "default": 1440, "min": 512, "max": 4096, "step": 32 }],
+        "high_res_height": ["INT", { "default": 2560, "min": 512, "max": 4096, "step": 32 }],
+        "frames": ["INT", { "default": 124, "min": 22, "max": 362, "step": 1 }],
+        "snap_valid_frames": ["BOOLEAN", { "default": true }]
+      },
+      "optional": {
+        "model": ["MODEL", {}]
+      }
+    },
+    "output": ["INT", "INT", "INT", "INT", "INT", "SIGMAS", "SIGMAS"],
+    "name": "DWDUltraFrameConfig",
+    "output_node": false
+  },
+  "LoadImage": {
+    "input": {
+      "required": {
+        "image": [["star-dust-start.png", "star-dust-end.png"], { "image_upload": true }]
+      }
+    },
+    "output": ["IMAGE", "MASK"],
+    "name": "LoadImage",
+    "output_node": false
+  },
+  "ImageScale": {
+    "input": {
+      "required": {
+        "image": ["IMAGE", {}],
+        "upscale_method": [["nearest-exact", "bilinear", "area", "bicubic", "lanczos"], {}],
+        "width": ["INT", { "default": 512, "min": 0, "max": 16384, "step": 1 }],
+        "height": ["INT", { "default": 512, "min": 0, "max": 16384, "step": 1 }],
+        "crop": [["disabled", "center"], {}]
+      }
+    },
+    "output": ["IMAGE"],
+    "name": "ImageScale",
+    "output_node": false
+  },
+  "DWDUltraFramePromptHelper": {
+    "input": {
+      "required": {
+        "detailed_description": ["STRING", { "multiline": true }]
+      },
+      "optional": {
+        "subject_definitions": ["STRING", { "multiline": true, "default": "" }],
+        "summary": ["STRING", { "multiline": true, "default": "" }],
+        "overall_soundscape": ["STRING", { "multiline": true }],
+        "non_diegetic_music": ["STRING", { "multiline": true }]
+      }
+    },
+    "output": ["STRING"],
+    "name": "DWDUltraFramePromptHelper",
+    "output_node": false
+  },
+  "MiniMaxH3ImageToVideo": {
+    "input": {
+      "required": {
+        "clip": ["CLIP", {}],
+        "vae": ["VAE", {}],
+        "prompt": ["STRING", { "multiline": true }],
+        "width": ["INT", { "default": 1344, "min": 32, "max": 16384, "step": 32 }],
+        "height": ["INT", { "default": 768, "min": 32, "max": 16384, "step": 32 }],
+        "length": ["INT", { "default": 124, "min": 5, "max": 3600, "step": 17 }]
+      },
+      "optional": {
+        "first_frame": ["IMAGE", {}],
+        "last_frame": ["IMAGE", {}]
+      }
+    },
+    "output": ["CONDITIONING", "LATENT"],
+    "name": "MiniMaxH3ImageToVideo",
+    "output_node": false
+  },
+  "KSamplerSelect": {
+    "input": {
+      "required": {
+        "sampler_name": [["euler", "lcm", "res_multistep"], {}]
+      }
+    },
+    "output": ["SAMPLER"],
+    "name": "KSamplerSelect",
+    "output_node": false
+  },
+  "RandomNoise": {
+    "input": {
+      "required": {
+        "noise_seed": ["INT", { "default": 0, "min": 0, "max": 18446744073709551615 }]
+      }
+    },
+    "output": ["NOISE"],
+    "name": "RandomNoise",
+    "output_node": false
+  },
+  "BasicGuider": {
+    "input": {
+      "required": {
+        "model": ["MODEL", {}],
+        "conditioning": ["CONDITIONING", {}]
+      }
+    },
+    "output": ["GUIDER"],
+    "name": "BasicGuider",
+    "output_node": false
+  },
+  "SamplerCustomAdvanced": {
+    "input": {
+      "required": {
+        "noise": ["NOISE", {}],
+        "guider": ["GUIDER", {}],
+        "sampler": ["SAMPLER", {}],
+        "sigmas": ["SIGMAS", {}],
+        "latent_image": ["LATENT", {}]
+      }
+    },
+    "output": ["LATENT", "LATENT"],
+    "name": "SamplerCustomAdvanced",
+    "output_node": false
+  },
+  "MiniMaxH3LatentUpscaleWithModel": {
+    "input": {
+      "required": {
+        "model": ["LATENT_UPSCALE_MODEL", {}],
+        "samples": ["LATENT", {}],
+        "width": ["INT", { "default": 2560, "min": 32, "max": 16384, "step": 32 }],
+        "height": ["INT", { "default": 1440, "min": 32, "max": 16384, "step": 32 }]
+      }
+    },
+    "output": ["LATENT"],
+    "name": "MiniMaxH3LatentUpscaleWithModel",
+    "output_node": false
+  },
+  "DWDUltraFrameDecode": {
+    "input": {
+      "required": {
+        "samples": ["LATENT", {}]
+      }
+    },
+    "output": ["IMAGE"],
+    "name": "DWDUltraFrameDecode",
+    "output_node": false
+  },
+  "VAEDecodeAudio": {
+    "input": {
+      "required": {
+        "samples": ["LATENT", {}],
+        "vae": ["VAE", {}]
+      }
+    },
+    "output": ["AUDIO"],
+    "name": "VAEDecodeAudio",
+    "output_node": false
+  },
+  "CreateVideo": {
+    "input": {
+      "required": {
+        "images": ["IMAGE", {}],
+        "fps": ["FLOAT", { "default": 30.0, "min": 1.0, "max": 120.0, "step": 1.0 }]
+      },
+      "optional": {
+        "audio": ["AUDIO", {}],
+        "bit_depth": [["auto", 8, 10], {}],
+        "color_space": [["sRGB", "HDR", "HDR PQ"], {}],
+        "chroma_subsampling": [["auto", "444", "422", "420", "none"], {}],
+        "codec": [["none", "auto", "h264"], {}]
+      }
+    },
+    "output": ["VIDEO"],
+    "name": "CreateVideo",
+    "output_node": false
+  },
+  "SaveVideo": {
+    "input": {
+      "required": {
+        "video": ["VIDEO", {}],
+        "filename_prefix": ["STRING", { "default": "video/ComfyUI" }],
+        "format": [["auto", "mp4", "mkv", "webm", "mov"], {}]
+      },
+      "optional": {
+        "format.codec": [["auto", "h264", "av1", "prores"], {}],
+        "codec": [["auto", "h264", "av1", "prores"], {}]
+      }
+    },
+    "output": ["VIDEO"],
+    "name": "SaveVideo",
+    "output_node": true
+  },
+  "BlockSparseAttention": {
+    "input": {
+      "required": {
+        "model": ["MODEL", {}],
+        "selection": [["spark-attn", "sol-attn", "sla", "vsa"], {}],
+        "start_percent": ["FLOAT", { "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01 }],
+        "end_percent": ["FLOAT", { "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01 }],
+        "dense_blocks": ["STRING", { "default": "" }],
+        "min_tokens": ["INT", { "default": 12288, "min": 0, "max": 1048576, "step": 512 }],
+        "extra_tokens": ["INT", { "default": 256, "min": 0, "max": 256, "step": 64 }],
+        "sink_conditioning": [["exact_kv", "exact_kv_and_rows", "off"], {}],
+        "verbose": ["BOOLEAN", { "default": false }]
+      },
+      "optional": {
+        "selection.keep_percent": ["FLOAT", { "default": 20.0, "min": 0.0, "max": 100.0, "step": 1.0 }]
+      }
+    },
+    "output": ["MODEL"],
+    "name": "BlockSparseAttention",
+    "output_node": false
+  }
+}

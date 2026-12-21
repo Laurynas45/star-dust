@@ -1,0 +1,18 @@
+{
+  "name": "DWD UltraFrame image-to-video (example)",
+  "startImage": { "node": "9", "input": "image" },
+  "endImage": { "node": "27", "input": "image", "optional": true },
+  "prompt": { "node": "12", "input": "detailed_description" },
+  "seed": { "node": "16", "input": "noise_seed" },
+  "frames": {
+    "node": "8",
+    "input": "frames",
+    "fps": 24,
+    "rule": "17n+5",
+    "min": 22,
+    "max": 124
+  },
+  "model": [{ "node": "3" }],
+  "output": { "node": "26" },
+  "lowMemory": { "maxFrames": 22 }
+}
