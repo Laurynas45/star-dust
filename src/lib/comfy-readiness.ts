@@ -1090,6 +1090,9 @@ const FREEVIDEO_HINT =
 const STEPPE_HINT =
   "Install ComfyUI-Steppe 1.4.0 or later. From the ComfyUI custom_nodes directory, run git clone https://github.com/TensorForger/ComfyUI-Steppe and restart ComfyUI. H3 video upscaling needs that version or later.";
 
+const ULTRAFRAME_HINT =
+  "Install ComfyUI-DWD-UltraFrame 1.2.2 or later. From the ComfyUI custom_nodes directory, run git clone https://github.com/Relic-Studios/ComfyUI-DWD-UltraFrame and restart ComfyUI. You can also run comfy node install comfyui-dwd-ultraframe. The pack requires ComfyUI 0.46 or later.";
+
 const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
   "pi-Flow Scheduler": {
     pack: "ComfyUI-piFlow",
@@ -1114,6 +1117,22 @@ const CUSTOM_NODE_PACKS: Record<string, { pack: string; hint: string }> = {
   SteppeUpscaleLatent: {
     pack: "ComfyUI-Steppe",
     hint: STEPPE_HINT,
+  },
+  DWDUltraFrameLoader: {
+    pack: "ComfyUI-DWD-UltraFrame",
+    hint: ULTRAFRAME_HINT,
+  },
+  DWDUltraFrameConfig: {
+    pack: "ComfyUI-DWD-UltraFrame",
+    hint: ULTRAFRAME_HINT,
+  },
+  DWDUltraFrameDecode: {
+    pack: "ComfyUI-DWD-UltraFrame",
+    hint: ULTRAFRAME_HINT,
+  },
+  DWDUltraFramePromptHelper: {
+    pack: "ComfyUI-DWD-UltraFrame",
+    hint: ULTRAFRAME_HINT,
   },
 };
 
@@ -1162,6 +1181,8 @@ function folderForLiteral(classType: string, input: string): string | null {
   }
   // ComfyUI-piFlow lists LakonLab adapters from the LoRA folder. The input is adapter_name.
   if (input === "adapter_name" && classType === "Load LakonLab Adapter") return LORA_FOLDER;
+  // ComfyUI-DWD-UltraFrame lists DWD_Ultraframe.safetensors from the LoRA folder.
+  if (input === "adapter_name" && classType === "DWDUltraFrameLoader") return LORA_FOLDER;
   return null;
 }
 

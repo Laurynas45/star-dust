@@ -7068,6 +7068,384 @@ async function checkPikaH3FlexExample() {
   }
 }
 
+async function checkDwdUltraframeExample() {
+  const custom = await import("../src/lib/custom-workflow");
+  const files = await import("../src/lib/custom-workflow-files");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const run = await import("../src/lib/comfy-readiness-run");
+  const sampler = await import("../src/lib/sampler");
+  const loras = await import("../src/lib/loras");
+  const graphLib = await import("../src/lib/lora-graph");
+  const sparse = await import("../src/lib/sparse-attention");
+  const sparseRun = await import("../src/lib/sparse-run");
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const graph = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "dwd-ultraframe-i2v.api.json"), "utf8")
+  ) as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>;
+  const mapping = JSON.parse(
+    fs.readFileSync(path.join(exampleDir, "dwd-ultraframe-i2v.map.json"), "utf8")
+  ) as Record<string, unknown>;
+  assert(!Array.isArray((graph as { nodes?: unknown }).nodes), "the DWD UltraFrame example is an API export");
+  assert(Object.keys(graph).length === 26, `DWD UltraFrame example node count ${Object.keys(graph).length}`);
+  const classes = new Set(Object.values(graph).map((node) => node.class_type));
+  for (const name of [
+    "UNETLoader",
+    "DWDUltraFrameLoader",
+    "CLIPLoader",
+    "VAELoader",
+    "LatentUpscaleModelLoader",
+    "DWDUltraFrameConfig",
+    "LoadImage",
+    "ImageScale",
+    "DWDUltraFramePromptHelper",
+    "MiniMaxH3ImageToVideo",
+    "KSamplerSelect",
+    "RandomNoise",
+    "BasicGuider",
+    "SamplerCustomAdvanced",
+    "MiniMaxH3LatentUpscaleWithModel",
+    "DWDUltraFrameDecode",
+    "VAEDecodeAudio",
+    "CreateVideo",
+    "SaveVideo",
+  ]) {
+    assert(classes.has(name), `DWD UltraFrame example includes ${name}`);
+  }
+  assert(classes.size === 19, `DWD UltraFrame example class count ${classes.size}`);
+  assert(!classes.has("MarkdownNote") && !classes.has("BlockSparseAttention") && !classes.has("VAEDecode"), "the example leaves out the note, a baked-in sparse node, and the 5B video decode");
+  assert(graph["2"]?.inputs?.unet_name === "minimax_h3_ref2va_pruned_int8_convrot.safetensors", "the diffusion file is the Ref2VA int8 trunk");
+  assert(graph["3"]?.class_type === "DWDUltraFrameLoader", "node 3 is the UltraFrame adapter loader");
+  assert(graph["3"]?.inputs?.adapter_name === "DWD_Ultraframe.safetensors", "the adapter is the UltraFrame LoRA");
+  assert(graph["3"]?.inputs?.adapter_strength === 1 && (graph["3"]?.inputs?.model as unknown[])?.[0] === "2", "the adapter reads the diffusion loader at strength 1");
+  assert(graph["3"]?.inputs?.auto_download_if_missing === false, "the loader does not auto-download the adapter");
+  assert(graph["3"]?.inputs?.shift_video === 12 && graph["3"]?.inputs?.shift_audio === 6, "sigma shift stays 12 / 6");
+  assert(graph["4"]?.inputs?.clip_name === "qwen3vl_32b_minimax_h3_int8_convrot.safetensors" && graph["4"]?.inputs?.type === "minimax", "the text encoder is the I2V workflow int8 file");
+  assert(graph["5"]?.inputs?.vae_name === "minimax_h3_video_vae_fp16.safetensors", "the video VAE is the fp16 encode file");
+  assert(graph["6"]?.inputs?.vae_name === "minimax_h3_audio_vae_fp32.safetensors", "the audio VAE is the fp32 file");
+  assert(graph["7"]?.inputs?.model_name === "h3_upscaler_lms_v0.1.safetensors", "the latent upscaler is the LMS file");
+  assert(String(graph["8"]?.inputs?.mode).startsWith("2+1 Fast"), "the setup node stays on 2+1 Fast");
+  assert(String(graph["8"]?.inputs?.resolution_preset).startsWith("Portrait 2K"), "the setup node stays on the I2V Portrait 2K preset");
+  assert(graph["8"]?.inputs?.frames === 124 && graph["8"]?.inputs?.snap_valid_frames === true, "the export is 124 frames and snaps the 17k+5 grid");
+  assert((graph["8"]?.inputs?.model as unknown[])?.[0] === "3", "the setup node reads the adapter MODEL");
+  assert(graph["9"]?.inputs?.image === "star-dust-start.png" && graph["27"]?.inputs?.image === "star-dust-end.png", "the still filenames are placeholders");
+  assert((graph["10"]?.inputs?.image as unknown[])?.[0] === "9" && (graph["11"]?.inputs?.image as unknown[])?.[0] === "9", "both start-frame scales read the start LoadImage");
+  assert((graph["13"]?.inputs?.first_frame as unknown[])?.[0] === "10" && (graph["14"]?.inputs?.first_frame as unknown[])?.[0] === "11", "stage 1 reads the low-res scale and stage 2 reads the high-res scale");
+  assert((graph["13"]?.inputs?.last_frame as unknown[])?.[0] === "27" && (graph["14"]?.inputs?.last_frame as unknown[])?.[0] === "27", "both stages read the last-frame LoadImage");
+  assert((graph["13"]?.inputs?.prompt as unknown[])?.[0] === "12" && (graph["14"]?.inputs?.prompt as unknown[])?.[0] === "12", "both stages read the prompt helper");
+  assert((graph["13"]?.inputs?.length as unknown[])?.[0] === "8" && (graph["14"]?.inputs?.width as unknown[])?.[0] === "8", "length and size stay wired from the setup node");
+  assert(graph["15"]?.inputs?.sampler_name === "euler", "the sampler is euler");
+  assert(graph["16"]?.inputs?.noise_seed === 2004 && graph["20"]?.inputs?.noise_seed === 2005, "stage 1 seed is 2004 and stage 2 stays seed+1");
+  assert((graph["18"]?.inputs?.sigmas as unknown[])?.[0] === "8" && (graph["18"]?.inputs?.sigmas as unknown[])?.[1] === 5, "stage 1 reads sigmas_stage1");
+  assert((graph["22"]?.inputs?.sigmas as unknown[])?.[0] === "8" && (graph["22"]?.inputs?.sigmas as unknown[])?.[1] === 6, "stage 2 reads sigmas_stage2");
+  assert((graph["19"]?.inputs?.samples as unknown[])?.[0] === "18" && (graph["19"]?.inputs?.samples as unknown[])?.[1] === 1, "the latent upscaler reads stage 1 denoised_output");
+  assert((graph["23"]?.inputs?.samples as unknown[])?.[0] === "22" && graph["23"]?.class_type === "DWDUltraFrameDecode", "video decode is the zero-VAE UltraFrame head");
+  assert((graph["24"]?.inputs?.vae as unknown[])?.[0] === "6" && graph["25"]?.inputs?.fps === 24, "audio decode uses the audio VAE and CreateVideo stays 24 fps");
+  assert(graph["26"]?.inputs?.filename_prefix === "dwd_ultraframe/i2v_2k" && graph["26"]?.class_type === "SaveVideo", "SaveVideo keeps the I2V prefix");
+
+  const valid = custom.validateCustomGraph(graph, mapping);
+  assert(valid.ok, `DWD UltraFrame mapping should validate: ${valid.ok ? "" : valid.errors.join(" | ")}`);
+  if (!valid.ok) throw new Error("unreachable");
+  assert(
+    valid.map.model.length === 1 && valid.map.model[0]?.node === "3" && valid.map.model[0]?.output === 0,
+    "UltraFrame names the adapter loader, not the diffusion loader"
+  );
+  assert(loras.workflowLoadsLoras("custom:dwd-ultraframe-i2v", valid.map.model), "a named model loads LoRAs");
+  assert(valid.map.prompt?.node === "12" && valid.map.prompt.input === "detailed_description", "the prompt is the helper detailed_description");
+  assert(valid.map.seed?.node === "16" && valid.map.seed.input === "noise_seed", "the seed is stage-1 RandomNoise.noise_seed");
+  assert(valid.map.steps === null && valid.map.cfg === null, "steps and CFG stay unnamed");
+  assert(valid.map.size === null, "size stays on the workflow preset");
+  assert(valid.map.endImage?.node === "27" && valid.map.endImage.optional === true, "the last frame is an optional end still");
+  assert(!custom.customGraphRequiresEndImage(valid.map.endImage), "a shot with no end still still runs");
+  assert(valid.map.frames?.node === "8" && valid.map.frames.input === "frames", "frames write the setup node");
+  assert(valid.map.frames?.fps === 24 && valid.map.frames.rule?.text === "17n+5", "frames use 24 fps and 17n+5");
+  assert(valid.map.frames?.min === 22 && valid.map.frames.max === 124, "frame bounds are the setup minimum and the five second cap");
+  assert(valid.map.output.node === "26", "the video is read from SaveVideo");
+  assert(valid.map.lowMemory?.maxFrames === 22 && valid.map.lowMemory.maxWidth == null, "low memory caps frames and leaves the preset size");
+  assert(custom.snapFrameCount(1, valid.map.frames!, valid.map.frames!.max) === 39, "one second becomes 39 frames");
+  assert(custom.snapFrameCount(4, valid.map.frames!, valid.map.frames!.max) === 107, "four seconds become 107 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.frames!.max) === 124, "five seconds become 124 frames");
+  assert(custom.snapFrameCount(10, valid.map.frames!, valid.map.frames!.max) === 124, "a longer shot stays at 124 frames");
+  assert(custom.snapFrameCount(5, valid.map.frames!, valid.map.lowMemory!.maxFrames) === 22, "the low-memory cap is 22 frames");
+  const low = custom.lowMemorySummary(valid.map);
+  assert(low.changes && /22/.test(low.text), "low memory caps frames");
+  const promptBefore = graph["12"]?.inputs?.detailed_description;
+  const injected = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "A lantern over the water.",
+    seed: 4242,
+    durationSec: 4,
+    width: 1920,
+    height: 1080,
+    lowMemory: false,
+  });
+  assert(injected["9"]?.inputs?.image === "harbor.png", "injection writes the start image");
+  assert(injected["12"]?.inputs?.detailed_description === "A lantern over the water.", "injection writes the detailed description");
+  assert(injected["12"]?.inputs?.detailed_description !== promptBefore, "the template description is replaced");
+  assert(injected["12"]?.inputs?.summary === graph["12"]?.inputs?.summary, "the helper summary stays");
+  assert(injected["16"]?.inputs?.noise_seed === 4242, "injection writes the stage-1 seed");
+  assert(injected["20"]?.inputs?.noise_seed === 2005, "stage-2 seed stays seed+1 from the export");
+  assert(injected["8"]?.inputs?.frames === 107, "four seconds write 107 frames");
+  assert(injected["8"]?.inputs?.resolution_preset === graph["8"]?.inputs?.resolution_preset, "injection does not rewrite the resolution preset");
+  assert(!injected["27"] && !Object.prototype.hasOwnProperty.call(injected["13"]?.inputs ?? {}, "last_frame") && !Object.prototype.hasOwnProperty.call(injected["14"]?.inputs ?? {}, "last_frame"), "a shot with no end still drops the last frame on both stages");
+  assert(graph["27"]?.inputs?.image === "star-dust-end.png" && (graph["13"]?.inputs?.last_frame as unknown[])?.[0] === "27", "injection does not change the export");
+  assert(injected["3"]?.inputs?.adapter_name === "DWD_Ultraframe.safetensors", "injection does not rewrite the UltraFrame adapter");
+  const withEnd = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    endImageName: "dusk.png",
+    prompt: "a lantern",
+    seed: 7,
+    durationSec: 5,
+    width: 640,
+    height: 480,
+    lowMemory: false,
+  });
+  assert(withEnd["27"]?.inputs?.image === "dusk.png" && (withEnd["13"]?.inputs?.last_frame as unknown[])?.[0] === "27", "an end still is written and last_frame stays connected");
+  assert(withEnd["8"]?.inputs?.frames === 124, "five seconds stay 124 frames");
+  const small = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+    imageName: "harbor.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 5,
+    width: 1920,
+    height: 1080,
+    lowMemory: true,
+  });
+  assert(small["8"]?.inputs?.frames === 22, "low memory caps five seconds at 22 frames");
+  assert(small["8"]?.inputs?.resolution_preset === graph["8"]?.inputs?.resolution_preset, "low memory leaves the Portrait 2K preset");
+  assert(!small["27"], "low memory still drops a missing end still");
+  const skipped = sampler.applyCustomSampler(valid.nodes, valid.map, { steps: 20, cfg: 1 });
+  assert(skipped.workflow === valid.nodes, "unnamed steps and CFG are not written");
+  assert(skipped.workflow["8"]?.inputs?.mode === graph["8"]?.inputs?.mode, "the 2+1 schedule stays");
+  const withLora = graphLib.injectModelLoras(valid.nodes, [{ name: "example.safetensors", strength: 0.8 }], valid.map.model);
+  assert(withLora["lora_3_1"]?.inputs?.model?.[0] === "3" && withLora["lora_3_1"]?.inputs?.lora_name === "example.safetensors", "a LoRA list is inserted after the UltraFrame adapter");
+  assert(withLora["3"]?.inputs?.adapter_name === "DWD_Ultraframe.safetensors" && withLora["3"]?.inputs?.model?.[0] === "2", "the UltraFrame adapter still reads the diffusion loader");
+  assert(withLora["8"]?.inputs?.model?.[0] === "lora_3_1" && withLora["17"]?.inputs?.model?.[0] === "lora_3_1" && withLora["21"]?.inputs?.model?.[0] === "lora_3_1", "the setup node and both guiders read the user LoRA, after the adapter");
+  const sparked = sparse.applySparseMode(valid.nodes, "spark", { kind: "custom", anchors: valid.map.model });
+  assert(sparked.applied && sparked.notes.length === 0, "spark inserts on the model anchor");
+  const sparkId = Object.keys(sparked.workflow).find((id) => sparked.workflow[id]?.class_type === "BlockSparseAttention");
+  assert(sparkId && sparked.workflow[sparkId]?.inputs?.model?.[0] === "3", "spark reads the UltraFrame adapter output");
+  assert(sparked.workflow[sparkId!]?.inputs?.selection === "spark-attn", "the inserted node uses spark-attn");
+  assert(sparked.workflow["17"]?.inputs?.model?.[0] === sparkId && sparked.workflow["3"]?.inputs?.model?.[0] === "2", "the guider reads spark, and the adapter stays on the diffusion loader");
+  const chained = sparse.applySparseMode(withLora, "spark", { kind: "custom", anchors: valid.map.model });
+  const chainedId = Object.keys(chained.workflow).find((id) => chained.workflow[id]?.class_type === "BlockSparseAttention");
+  assert(chained.applied && chained.workflow[chainedId!]?.inputs?.model?.[0] === "lora_3_1", "spark sits after the user LoRA chain");
+  assert(chained.workflow["17"]?.inputs?.model?.[0] === chainedId && chained.workflow["lora_3_1"]?.inputs?.model?.[0] === "3", "the chain is diffusion, UltraFrame adapter, user LoRA, then spark");
+  const noted = custom.noteFromGraph({
+    id: "custom:dwd-ultraframe-i2v",
+    slug: "dwd-ultraframe-i2v",
+    apiFile: "data/workflows/dwd-ultraframe-i2v.api.json",
+    mapFile: "data/workflows/dwd-ultraframe-i2v.map.json",
+    nodes: valid.nodes,
+    map: valid.map,
+  });
+  assert(!noted.needsEndImage && noted.endImageOptional && noted.loadsLoras && !noted.sendsSteps && !noted.sendsCfg, "the note keeps the optional end still and does not send steps or CFG");
+  const sent = custom.formatCustomProviderNote(noted, {
+    modelName: "ComfyUI",
+    lowMemory: false,
+    hasEndImage: true,
+    hasCharacterSheet: false,
+    serverNote: "server.",
+  });
+  const skippedNote = custom.formatCustomProviderNote(noted, {
+    modelName: "ComfyUI",
+    lowMemory: true,
+    hasEndImage: false,
+    hasCharacterSheet: false,
+    serverNote: "server.",
+  });
+  assert(/end image is sent/.test(sent.providerNote), "a shot with an end still says it is sent");
+  assert(/no end still/.test(skippedNote.providerNote) && /still runs/.test(skippedNote.providerNote), "a shot with no end still still runs");
+  assert(/22/.test(skippedNote.providerNote), "the low-memory note names the frame cap");
+
+  const fixturePath = path.join(process.cwd(), "fixtures", "comfyui", "object-info-dwd-ultraframe.json");
+  const objectInfo = JSON.parse(fs.readFileSync(fixturePath, "utf8")) as Record<string, { output?: string[]; input?: { required?: Record<string, unknown> } }>;
+  const slotOf = (name: string, index: number) => objectInfo[name]?.output?.[index];
+  assert(slotOf("UNETLoader", 0) === "MODEL" && slotOf("DWDUltraFrameLoader", 0) === "MODEL", "diffusion and adapter slot 0 are MODEL");
+  assert(slotOf("DWDUltraFrameConfig", 4) === "INT" && slotOf("DWDUltraFrameConfig", 5) === "SIGMAS" && slotOf("DWDUltraFrameConfig", 6) === "SIGMAS", "setup frames and both sigma lists match the wires");
+  assert(slotOf("DWDUltraFrameDecode", 0) === "IMAGE" && slotOf("MiniMaxH3LatentUpscaleWithModel", 0) === "LATENT", "decode and latent upscale slots match the wires");
+  const slots = readiness.literalModelSlots(graph);
+  for (const filename of [
+    "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "minimax_h3_video_vae_fp16.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "h3_upscaler_lms_v0.1.safetensors",
+    "DWD_Ultraframe.safetensors",
+  ]) {
+    assert(slots.some((slot) => slot.filename === filename), `literal slots include ${filename}`);
+  }
+  assert(slots.find((slot) => slot.filename.startsWith("minimax_h3_ref2va"))?.folder === "models/diffusion_models", "the trunk is a diffusion file");
+  assert(slots.find((slot) => slot.filename.startsWith("qwen3vl"))?.folder === "models/text_encoders", "the text encoder is a text-encoder file");
+  assert(slots.find((slot) => slot.filename.includes("video_vae"))?.folder === "models/vae", "the video VAE is a VAE file");
+  assert(slots.find((slot) => slot.filename.includes("audio_vae"))?.folder === "models/vae", "the audio VAE is a VAE file");
+  assert(slots.find((slot) => slot.filename.startsWith("h3_upscaler"))?.folder === "models/latent_upscale_models", "the upscaler is a latent-upscale file");
+  assert(slots.find((slot) => slot.input === "adapter_name")?.folder === "models/loras", "the UltraFrame adapter is a LoRA-folder file");
+  const ready = readiness.checkComfyReadiness(graph, objectInfo, slots, {
+    source: "custom",
+    modelAnchors: valid.map.model,
+  });
+  assert(
+    ready.ok,
+    `DWD UltraFrame fixture should pass: ${ready.missingNodes[0]?.nextStep ?? ""} ${ready.missingModels[0]?.nextStep ?? ""} ${ready.inputBlocks[0]?.nextStep ?? ""}`
+  );
+
+  const absent = structuredClone(objectInfo);
+  for (const key of ["DWDUltraFrameLoader", "DWDUltraFrameConfig", "DWDUltraFrameDecode", "DWDUltraFramePromptHelper"]) {
+    delete absent[key];
+  }
+  const missingNodes = readiness.checkComfyReadiness(graph, absent, readiness.literalModelSlots(graph), { source: "custom" });
+  assert(!missingNodes.ok && missingNodes.blocksQueue, "missing UltraFrame nodes block the queue");
+  for (const name of ["DWDUltraFrameLoader", "DWDUltraFrameConfig", "DWDUltraFrameDecode", "DWDUltraFramePromptHelper"]) {
+    const text = missingNodes.missingNodes.find((issue) => issue.classType === name)?.nextStep ?? "";
+    assert(/ComfyUI-DWD-UltraFrame/.test(text) && /custom_nodes/.test(text), `the install hint names the pack\n${text}`);
+    assert(/0\.46/.test(text) && /1\.2\.2/.test(text) && /custom graph/.test(text), `the install hint names the versions\n${text}`);
+    assert(/does not install nodes/.test(text), "the install hint does not offer to install the nodes");
+    assert(!/Update ComfyUI/.test(text), "an UltraFrame node is not described as a core ComfyUI update");
+  }
+  const noUpscale = structuredClone(objectInfo);
+  delete noUpscale.MiniMaxH3LatentUpscaleWithModel;
+  const missingCore = readiness.checkComfyReadiness(graph, noUpscale, readiness.literalModelSlots(graph), { source: "custom" });
+  const coreText = missingCore.missingNodes.find((issue) => issue.classType === "MiniMaxH3LatentUpscaleWithModel")?.nextStep ?? "";
+  assert(/Update ComfyUI/.test(coreText) && !/ComfyUI-DWD-UltraFrame/.test(coreText), "a missing core node still says to update ComfyUI");
+
+  const bareFiles = structuredClone(objectInfo) as Record<string, { input: { required: Record<string, unknown> } }>;
+  bareFiles.UNETLoader.input.required.unet_name = [[], {}];
+  bareFiles.CLIPLoader.input.required.clip_name = [[], {}];
+  bareFiles.VAELoader.input.required.vae_name = [[], {}];
+  bareFiles.LatentUpscaleModelLoader.input.required.model_name = [[], {}];
+  bareFiles.DWDUltraFrameLoader.input.required.adapter_name = [[], {}];
+  const missingFiles = readiness.checkComfyReadiness(graph, bareFiles, readiness.literalModelSlots(graph), { source: "custom" });
+  const fileText = missingFiles.missingModels.map((issue) => issue.nextStep).join("\n");
+  assert(!missingFiles.ok && missingFiles.missingNodes.length === 0, "installed nodes with empty file lists are a model failure");
+  for (const filename of [
+    "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+    "minimax_h3_video_vae_fp16.safetensors",
+    "minimax_h3_audio_vae_fp32.safetensors",
+    "h3_upscaler_lms_v0.1.safetensors",
+    "DWD_Ultraframe.safetensors",
+  ]) {
+    assert(fileText.includes(filename), `missing-file text names ${filename}`);
+  }
+  assert(
+    fileText.includes("models/diffusion_models") &&
+      fileText.includes("models/text_encoders") &&
+      fileText.includes("models/vae") &&
+      fileText.includes("models/loras") &&
+      fileText.includes("models/latent_upscale_models"),
+    "the file note names the five folders"
+  );
+  assert(/does not download weights/.test(fileText), "the file note does not offer a download");
+  const fileRow = readiness.workflowCheckFromReadiness("custom:dwd-ultraframe-i2v", missingFiles, {
+    title: "DWD UltraFrame image-to-video (example)",
+    file: "data/workflows/dwd-ultraframe-i2v.api.json",
+  });
+  const fileTable = readiness.formatComfyCheckTable(
+    run.serverCheck({
+      reachable: true,
+      url: "http://127.0.0.1:8188",
+      source: "cli",
+      timedOut: false,
+      httpStatus: null,
+      detail: "",
+      workflows: [fileRow],
+    })
+  );
+  assert(/Result: fail/.test(fileTable) && /MISSING/.test(fileTable), "the check table fails the missing weights");
+  assert(fileTable.includes("DWD_Ultraframe.safetensors") && fileTable.includes("minimax_h3_ref2va_pruned_int8_convrot.safetensors"), "the weight table names the adapter and the trunk");
+  const noSpark = structuredClone(objectInfo);
+  delete noSpark.BlockSparseAttention;
+  const sparkRow = readiness.workflowCheckFromReadiness("custom:dwd-ultraframe-i2v", ready, {
+    title: "DWD UltraFrame image-to-video (example)",
+    file: "data/workflows/dwd-ultraframe-i2v.api.json",
+  });
+
+  const ultraData = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-dwd-ultraframe-"));
+  const workflowDir = path.join(ultraData, "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  fs.copyFileSync(path.join(exampleDir, "dwd-ultraframe-i2v.api.json"), path.join(workflowDir, "dwd-ultraframe-i2v.api.json"));
+  fs.copyFileSync(path.join(exampleDir, "dwd-ultraframe-i2v.map.json"), path.join(workflowDir, "dwd-ultraframe-i2v.map.json"));
+  const previousData = process.env.STAR_DUST_DATA;
+  process.env.STAR_DUST_DATA = ultraData;
+  assert(files.listCustomGraphSlugs().includes("dwd-ultraframe-i2v"), "the slug is listed from data/workflows");
+  const described = files.describeCustomGraph("custom:dwd-ultraframe-i2v");
+  assert(
+    described.ok && described.readsPrompt && described.loadsLoras && described.endImageOptional && !described.needsEndImage && !described.sendsSteps && !described.sendsCfg && described.outputNode === "26",
+    "the loaded graph reads the prompt, loads LoRAs, keeps the end still optional, and saves from node 26"
+  );
+  assert(sparseRun.workflowWouldApplySpark("custom:dwd-ultraframe-i2v"), "spark applies because the mapping names a model and the graph has no sparse node");
+  const sparkBlocked = sparseRun.applySparkCheck([sparkRow], noSpark);
+  assert(sparkBlocked[0] && !sparkBlocked[0].ok && /BlockSparseAttention/.test(sparkBlocked[0].missingNodes.map((issue) => issue.nextStep).join("\n")), "spark on this graph requires BlockSparseAttention");
+  const sparkPass = sparseRun.applySparkCheck([sparkRow], objectInfo);
+  assert(sparkPass[0]?.ok, "a fixture that lists spark-attn passes the spark check");
+  if (previousData === undefined) delete process.env.STAR_DUST_DATA;
+  else process.env.STAR_DUST_DATA = previousData;
+  let served = JSON.stringify(absent);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(served);
+      return;
+    }
+    res.writeHead(404);
+    res.end("missing");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("dwd ultraframe check server has no port");
+  const url = `http://127.0.0.1:${address.port}`;
+  const tsxBin = path.join(process.cwd(), "node_modules", ".bin", "tsx");
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(tsxBin, ["scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: ultraData },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  try {
+    const nodeCli = await runCli(["--url", url, "--workflow", "custom:dwd-ultraframe-i2v"]);
+    const nodeOut = `${nodeCli.stdout}\n${nodeCli.stderr}`;
+    assert(nodeCli.status !== 0, `comfy:check should fail when UltraFrame nodes are missing\n${nodeOut}`);
+    assert(/Result: fail/.test(nodeOut), "comfy:check says fail for missing UltraFrame nodes");
+    assert(nodeOut.includes("DWDUltraFrameLoader") && nodeOut.includes("DWDUltraFrameDecode"), `comfy:check names the missing nodes\n${nodeOut}`);
+    assert(/ComfyUI-DWD-UltraFrame/.test(nodeOut) && /does not install nodes/.test(nodeOut), "comfy:check names the pack and does not offer to install it");
+    served = JSON.stringify(bareFiles);
+    const fileCli = await runCli(["--url", url, "--workflow", "custom:dwd-ultraframe-i2v"]);
+    const fileOut = `${fileCli.stdout}\n${fileCli.stderr}`;
+    assert(fileCli.status !== 0, `comfy:check should fail when UltraFrame weights are missing\n${fileOut}`);
+    assert(/Result: fail/.test(fileOut) && fileOut.includes("DWD_Ultraframe.safetensors"), `comfy:check names the adapter\n${fileOut}`);
+    assert(fileOut.includes("minimax_h3_ref2va_pruned_int8_convrot.safetensors") && fileOut.includes("qwen3vl_32b_minimax_h3_int8_convrot.safetensors"), "comfy:check names the trunk and the text encoder");
+    assert(fileOut.includes("h3_upscaler_lms_v0.1.safetensors") && fileOut.includes("minimax_h3_video_vae_fp16.safetensors"), "comfy:check names the upscaler and the video VAE");
+    assert(/does not download weights/.test(fileOut), "comfy:check does not offer to download UltraFrame weights");
+    served = JSON.stringify(objectInfo);
+    const passCli = await runCli(["--url", url, "--workflow", "custom:dwd-ultraframe-i2v"]);
+    const passOut = `${passCli.stdout}\n${passCli.stderr}`;
+    assert(passCli.status === 0 && /Result: pass/.test(passOut), `comfy:check should pass the UltraFrame fixture\n${passOut}`);
+    served = JSON.stringify(noSpark);
+    const sparkCli = await runCli(["--url", url, "--workflow", "custom:dwd-ultraframe-i2v", "--sparse", "spark"]);
+    const sparkOut = `${sparkCli.stdout}\n${sparkCli.stderr}`;
+    assert(sparkCli.status !== 0 && sparkOut.includes("BlockSparseAttention") && /v0\.48\.0/.test(sparkOut), `comfy:check --sparse spark fails without the node\n${sparkOut}`);
+    served = JSON.stringify(objectInfo);
+    const sparkOk = await runCli(["--url", url, "--workflow", "custom:dwd-ultraframe-i2v", "--sparse", "spark"]);
+    const sparkOkOut = `${sparkOk.stdout}\n${sparkOk.stderr}`;
+    assert(sparkOk.status === 0 && /Result: pass/.test(sparkOkOut), `comfy:check --sparse spark should pass when spark-attn is listed\n${sparkOkOut}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(ultraData, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   await checkPreflight();
   await checkComfyObjectInfo();
@@ -7080,6 +7458,7 @@ async function main() {
   await checkFreeVideoExample();
   await checkSteppeH3Example();
   await checkPikaH3FlexExample();
+  await checkDwdUltraframeExample();
   await checkBrokenClips();
   const safety = await import("../src/lib/safety");
   const storage = await import("../src/lib/storage");
