@@ -1236,7 +1236,7 @@ async function checkComfyObjectInfo() {
     const ready = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
       if (typeof req.headers.authorization === "string") sawAuth = req.headers.authorization;
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(fixture));
         return;
@@ -1253,7 +1253,7 @@ async function checkComfyObjectInfo() {
 
     const broken = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(missingNodeInfo));
         return;
@@ -1292,7 +1292,7 @@ async function checkComfyObjectInfo() {
     const hung = await comfy.guardComfyWorkflows(["svd"]);
     const elapsed = Date.now() - started;
     assert(elapsed < 5000, `object_info hang took ${elapsed}ms`);
-    assert(/did not answer GET \/object_info/.test(hung?.error || ""), `hang message: ${hung?.error}`);
+    assert(/did not answer GET \/api\/object_info/.test(hung?.error || ""), `hang message: ${hung?.error}`);
     assert(/was not queued/.test(hung?.error || ""), "a hang does not queue");
     delete process.env.STAR_DUST_COMFY_OBJECT_INFO_MS;
 
@@ -1303,17 +1303,17 @@ async function checkComfyObjectInfo() {
     let posted = false;
     const worker = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end("{}");
         return;
       }
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(missingSvd));
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         posted = true;
         req.resume();
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -1339,7 +1339,7 @@ async function checkComfyObjectInfo() {
     const failedJob = storage.getJob(queued.id);
     assert(failedJob?.status === "failed", `missing node job status ${failedJob?.status}`);
     assert(failedJob?.status !== "running", "missing node job is not left running");
-    assert(!posted, "a missing node is not posted to /prompt");
+    assert(!posted, "a missing node is not posted to /api/prompt");
     assert(/SVD_img2vid_Conditioning/.test(failedJob?.error || ""), `job error: ${failedJob?.error}`);
     assert(/not left running/.test(failedJob?.error || ""), "the job says it was not left running");
 
@@ -1389,11 +1389,11 @@ async function checkComfyObjectInfo() {
 
     const downCli = await runCli(["--url", hanging.url], { ...cliEnv, STAR_DUST_COMFY_OBJECT_INFO_MS: "400" });
     assert(downCli.status !== 0, "comfy:check exits non-zero when the server does not answer");
-    assert(/did not answer GET \/object_info/.test(downCli.stdout || ""), `cli hang:\n${downCli.stdout}\n${downCli.stderr}`);
+    assert(/did not answer GET \/api\/object_info/.test(downCli.stdout || ""), `cli hang:\n${downCli.stdout}\n${downCli.stderr}`);
 
     const chromaServer = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(newer));
         return;
@@ -1422,17 +1422,17 @@ async function checkComfyObjectInfo() {
     let mysteryPosted = false;
     const mysteryServer = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end("{}");
         return;
       }
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(bare));
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         mysteryPosted = true;
         req.resume();
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -1463,7 +1463,7 @@ async function checkComfyObjectInfo() {
     await comfy.runComfyuiGenerate(mysteryJob.id).catch(() => undefined);
     const mysteryFailed = storage.getJob(mysteryJob.id);
     assert(mysteryFailed?.status === "failed" && mysteryFailed.status !== "running", "an unfilled required input is not left running");
-    assert(!mysteryPosted, "an unfilled required input is not posted to /prompt");
+    assert(!mysteryPosted, "an unfilled required input is not posted to /api/prompt");
     assert(/CreateVideo/.test(mysteryFailed?.error || "") && /mystery/.test(mysteryFailed?.error || ""), `job error: ${mysteryFailed?.error}`);
     assert(/not left running/.test(mysteryFailed?.error || ""), "the job says it was not left running");
 
@@ -1471,17 +1471,17 @@ async function checkComfyObjectInfo() {
     let postedPrompt = "";
     const fillServer = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end("{}");
         return;
       }
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(newer));
         return;
       }
-      if (req.method === "POST" && url.pathname === "/upload/image") {
+      if (req.method === "POST" && url.pathname === "/api/upload/image") {
         req.resume();
         req.on("end", () => {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -1489,7 +1489,7 @@ async function checkComfyObjectInfo() {
         });
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         let body = "";
         req.on("data", (chunk) => {
           body += chunk;
@@ -1501,7 +1501,7 @@ async function checkComfyObjectInfo() {
         });
         return;
       }
-      if (req.method === "GET" && url.pathname === "/history/filled-1") {
+      if (req.method === "GET" && url.pathname === "/api/history/filled-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -1513,7 +1513,7 @@ async function checkComfyObjectInfo() {
         );
         return;
       }
-      if (req.method === "GET" && url.pathname === "/view") {
+      if (req.method === "GET" && url.pathname === "/api/view") {
         res.writeHead(200, { "Content-Type": "video/mp4" });
         res.end(mp4);
         return;
@@ -1588,17 +1588,17 @@ async function checkComfyObjectInfo() {
     let quietPosted = "";
     const quietServer = await serve((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end("{}");
         return;
       }
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(noDecodeInfo));
         return;
       }
-      if (req.method === "POST" && url.pathname === "/upload/image") {
+      if (req.method === "POST" && url.pathname === "/api/upload/image") {
         req.resume();
         req.on("end", () => {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -1606,7 +1606,7 @@ async function checkComfyObjectInfo() {
         });
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         let body = "";
         req.on("data", (chunk) => {
           body += chunk;
@@ -1618,7 +1618,7 @@ async function checkComfyObjectInfo() {
         });
         return;
       }
-      if (req.method === "GET" && url.pathname === "/history/quiet-1") {
+      if (req.method === "GET" && url.pathname === "/api/history/quiet-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -1630,7 +1630,7 @@ async function checkComfyObjectInfo() {
         );
         return;
       }
-      if (req.method === "GET" && url.pathname === "/view") {
+      if (req.method === "GET" && url.pathname === "/api/view") {
         res.writeHead(200, { "Content-Type": "video/mp4" });
         res.end(mp4);
         return;
@@ -2052,6 +2052,11 @@ function openServer(
   handler: http.RequestListener
 ): Promise<{ url: string; server: http.Server; close: () => Promise<void> }> {
   const server = http.createServer(handler);
+  const sockets = new Set<import("net").Socket>();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
@@ -2059,7 +2064,11 @@ function openServer(
       resolve({
         url: `http://127.0.0.1:${port}`,
         server,
-        close: () => new Promise((done) => server.close(() => done())),
+        close: () =>
+          new Promise((done) => {
+            for (const socket of sockets) socket.destroy();
+            server.close(() => done());
+          }),
       });
     });
   });
@@ -2331,12 +2340,12 @@ async function checkComfyProgress() {
     const wsServer = await openServer((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
       const authed = req.headers["x-comfy-token"] === secret;
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(authed ? 200 : 401, { "Content-Type": "application/json" });
         res.end(authed ? JSON.stringify({ ok: true }) : "unauthorized");
         return;
       }
-      if (req.method === "GET" && url.pathname === "/queue") {
+      if (req.method === "GET" && url.pathname === "/api/queue") {
         sawQueue = req.headers["x-comfy-token"] === secret;
         res.writeHead(authed ? 200 : 401, { "Content-Type": "application/json" });
         res.end(
@@ -2347,7 +2356,7 @@ async function checkComfyProgress() {
         );
         return;
       }
-      if (req.method === "POST" && url.pathname === "/upload/image") {
+      if (req.method === "POST" && url.pathname === "/api/upload/image") {
         req.resume();
         req.on("end", () => {
           res.writeHead(authed ? 200 : 401, { "Content-Type": "application/json" });
@@ -2355,7 +2364,7 @@ async function checkComfyProgress() {
         });
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         req.resume();
         req.on("end", () => {
           if (!authed) {
@@ -2377,7 +2386,7 @@ async function checkComfyProgress() {
         });
         return;
       }
-      if (req.method === "GET" && url.pathname === `/history/${promptId}`) {
+      if (req.method === "GET" && url.pathname === `/api/history/${promptId}`) {
         const deadline = Date.now() + 2000;
         const wait = () => {
           const job = jobId ? storage.getJob(jobId) : undefined;
@@ -2400,7 +2409,7 @@ async function checkComfyProgress() {
         wait();
         return;
       }
-      if (req.method === "GET" && url.pathname === "/view") {
+      if (req.method === "GET" && url.pathname === "/api/view") {
         res.writeHead(200, { "Content-Type": "video/mp4" });
         res.end(mp4);
         return;
@@ -2409,7 +2418,8 @@ async function checkComfyProgress() {
       res.end("missing");
     });
     wsServer.server.on("upgrade", (req, socket) => {
-      sawWs = req.headers["x-comfy-token"] === secret;
+      const upgradePath = new URL(req.url || "/", "http://127.0.0.1").pathname;
+      sawWs = req.headers["x-comfy-token"] === secret && upgradePath === "/ws";
       const key = String(req.headers["sec-websocket-key"] || "");
       const accept = crypto
         .createHash("sha1")
@@ -2461,18 +2471,18 @@ async function checkComfyProgress() {
     const fallback = await openServer((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
       const authed = req.headers.authorization === fallbackSecret;
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(authed ? 200 : 401, { "Content-Type": "application/json" });
         res.end(authed ? JSON.stringify({ ok: true }) : "unauthorized");
         return;
       }
-      if (req.method === "GET" && url.pathname === "/queue") {
+      if (req.method === "GET" && url.pathname === "/api/queue") {
         fallbackQueue = req.headers.authorization === fallbackSecret;
         res.writeHead(404);
         res.end("no queue");
         return;
       }
-      if (req.method === "POST" && url.pathname === "/upload/image") {
+      if (req.method === "POST" && url.pathname === "/api/upload/image") {
         req.resume();
         req.on("end", () => {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -2480,7 +2490,7 @@ async function checkComfyProgress() {
         });
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         req.resume();
         req.on("end", () => {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -2488,7 +2498,7 @@ async function checkComfyProgress() {
         });
         return;
       }
-      if (req.method === "GET" && url.pathname === "/history/fallback-1") {
+      if (req.method === "GET" && url.pathname === "/api/history/fallback-1") {
         const job = fallbackJobId ? storage.getJob(fallbackJobId) : undefined;
         fallbackLabel = job ? activity.presentJob(job).activity?.label ?? "" : "";
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -2502,7 +2512,7 @@ async function checkComfyProgress() {
         );
         return;
       }
-      if (req.method === "GET" && url.pathname === "/view") {
+      if (req.method === "GET" && url.pathname === "/api/view") {
         res.writeHead(200, { "Content-Type": "video/mp4" });
         res.end(mp4);
         return;
@@ -2511,7 +2521,8 @@ async function checkComfyProgress() {
       res.end("missing");
     });
     fallback.server.on("upgrade", (req, socket) => {
-      fallbackWs = req.headers.authorization === fallbackSecret;
+      const upgradePath = new URL(req.url || "/", "http://127.0.0.1").pathname;
+      fallbackWs = req.headers.authorization === fallbackSecret && upgradePath === "/ws";
       socket.destroy();
     });
     process.env.COMFYUI_BASE_URL = fallback.url;
@@ -3028,12 +3039,12 @@ async function checkCustomGraphs() {
     const standin = await listen((req, res) => {
       if (req.headers.authorization === secret) sawAuth = true;
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
         return;
       }
-      if (req.method === "POST" && url.pathname === "/upload/image") {
+      if (req.method === "POST" && url.pathname === "/api/upload/image") {
         req.resume();
         req.on("end", () => {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -3041,7 +3052,7 @@ async function checkCustomGraphs() {
         });
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         let body = "";
         req.on("data", (chunk) => {
           body += chunk;
@@ -3053,7 +3064,7 @@ async function checkCustomGraphs() {
         });
         return;
       }
-      if (req.method === "GET" && url.pathname.startsWith("/history/")) {
+      if (req.method === "GET" && url.pathname.startsWith("/api/history/")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -3067,7 +3078,7 @@ async function checkCustomGraphs() {
         );
         return;
       }
-      if (req.method === "GET" && url.pathname === "/view") {
+      if (req.method === "GET" && url.pathname === "/api/view") {
         res.writeHead(200, { "Content-Type": "video/mp4" });
         res.end(mp4);
         return;
@@ -3109,12 +3120,12 @@ async function checkCustomGraphs() {
     let wrongPosted = false;
     const wrong = await listen((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/system_stats") {
+      if (req.method === "GET" && url.pathname === "/api/system_stats") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end("{}");
         return;
       }
-      if (req.method === "POST" && url.pathname === "/upload/image") {
+      if (req.method === "POST" && url.pathname === "/api/upload/image") {
         req.resume();
         req.on("end", () => {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -3122,7 +3133,7 @@ async function checkCustomGraphs() {
         });
         return;
       }
-      if (req.method === "POST" && url.pathname === "/prompt") {
+      if (req.method === "POST" && url.pathname === "/api/prompt") {
         wrongPosted = true;
         req.resume();
         req.on("end", () => {
@@ -3131,7 +3142,7 @@ async function checkCustomGraphs() {
         });
         return;
       }
-      if (req.method === "GET" && url.pathname.startsWith("/history/")) {
+      if (req.method === "GET" && url.pathname.startsWith("/api/history/")) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -3385,7 +3396,7 @@ async function checkSpark() {
   const ready = await new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
-      if (req.method === "GET" && url.pathname === "/object_info") {
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(shippedInfo));
         return;
@@ -4580,7 +4591,7 @@ async function checkVimooExample() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -4812,7 +4823,7 @@ async function checkPan2Example() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -5108,7 +5119,7 @@ async function checkHunyuan15Example() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -5405,7 +5416,7 @@ async function checkPiH3Example() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -5706,7 +5717,7 @@ async function checkFreeVideoExample() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -5871,12 +5882,12 @@ async function checkUpscale() {
 
   const preServer = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(preInfo));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       res.writeHead(500);
       res.end("should not queue");
       return;
@@ -5902,12 +5913,12 @@ async function checkUpscale() {
   const mp4 = fs.readFileSync(sourceFile.abs);
   const standin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && (url.pathname === "/system_stats" || url.pathname === "/object_info")) {
+    if (req.method === "GET" && (url.pathname === "/api/system_stats" || url.pathname === "/api/object_info")) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(url.pathname === "/object_info" ? JSON.stringify(readyInfo) : JSON.stringify({ ok: true }));
+      res.end(url.pathname === "/api/object_info" ? JSON.stringify(readyInfo) : JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -5915,7 +5926,7 @@ async function checkUpscale() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -5927,7 +5938,7 @@ async function checkUpscale() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname === "/history/upscale-1") {
+    if (req.method === "GET" && url.pathname === "/api/history/upscale-1") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -5939,7 +5950,7 @@ async function checkUpscale() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -6285,7 +6296,7 @@ async function checkSteppeH3Example() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -6563,7 +6574,7 @@ async function checkFastPan2Example() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -7005,7 +7016,7 @@ async function checkPikaH3FlexExample() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -7383,7 +7394,7 @@ async function checkDwdUltraframeExample() {
   let served = JSON.stringify(absent);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/object_info") {
+    if (req.method === "GET" && url.pathname === "/api/object_info") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(served);
       return;
@@ -7446,8 +7457,337 @@ async function checkDwdUltraframeExample() {
   }
 }
 
+async function checkComfyUrls() {
+  const urls = await import("../src/lib/comfy-url");
+  const comfy = await import("../src/lib/providers/comfyui");
+  const socketMod = await import("../src/lib/comfy-socket");
+  const storage = await import("../src/lib/storage");
+  const providers = await import("../src/lib/providers");
+  const { SAMPLE_PROJECT_ID } = await import("../src/lib/types");
+
+  const cases: Array<{
+    base: string;
+    root: string;
+    prompt: string;
+    ws: string;
+    wsPath: string;
+  }> = [
+    {
+      base: "http://127.0.0.1:8188",
+      root: "http://127.0.0.1:8188",
+      prompt: "http://127.0.0.1:8188/api/prompt",
+      ws: "ws://127.0.0.1:8188/ws",
+      wsPath: "/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188/",
+      root: "http://127.0.0.1:8188",
+      prompt: "http://127.0.0.1:8188/api/prompt",
+      ws: "ws://127.0.0.1:8188/ws",
+      wsPath: "/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188///",
+      root: "http://127.0.0.1:8188",
+      prompt: "http://127.0.0.1:8188/api/prompt",
+      ws: "ws://127.0.0.1:8188/ws",
+      wsPath: "/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188/api",
+      root: "http://127.0.0.1:8188",
+      prompt: "http://127.0.0.1:8188/api/prompt",
+      ws: "ws://127.0.0.1:8188/ws",
+      wsPath: "/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188/api/",
+      root: "http://127.0.0.1:8188",
+      prompt: "http://127.0.0.1:8188/api/prompt",
+      ws: "ws://127.0.0.1:8188/ws",
+      wsPath: "/ws?clientId=job-1",
+    },
+    {
+      base: "https://example.com/comfy",
+      root: "https://example.com/comfy",
+      prompt: "https://example.com/comfy/api/prompt",
+      ws: "wss://example.com/comfy/ws",
+      wsPath: "/comfy/ws?clientId=job-1",
+    },
+    {
+      base: "https://example.com/comfy/",
+      root: "https://example.com/comfy",
+      prompt: "https://example.com/comfy/api/prompt",
+      ws: "wss://example.com/comfy/ws",
+      wsPath: "/comfy/ws?clientId=job-1",
+    },
+    {
+      base: "https://example.com/comfy/api",
+      root: "https://example.com/comfy",
+      prompt: "https://example.com/comfy/api/prompt",
+      ws: "wss://example.com/comfy/ws",
+      wsPath: "/comfy/ws?clientId=job-1",
+    },
+    {
+      base: "https://example.com/comfy/api/",
+      root: "https://example.com/comfy",
+      prompt: "https://example.com/comfy/api/prompt",
+      ws: "wss://example.com/comfy/ws",
+      wsPath: "/comfy/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188/api/api",
+      root: "http://127.0.0.1:8188/api",
+      prompt: "http://127.0.0.1:8188/api/api/prompt",
+      ws: "ws://127.0.0.1:8188/api/ws",
+      wsPath: "/api/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188/API",
+      root: "http://127.0.0.1:8188/API",
+      prompt: "http://127.0.0.1:8188/API/api/prompt",
+      ws: "ws://127.0.0.1:8188/API/ws",
+      wsPath: "/API/ws?clientId=job-1",
+    },
+    {
+      base: "http://127.0.0.1:8188/apiary",
+      root: "http://127.0.0.1:8188/apiary",
+      prompt: "http://127.0.0.1:8188/apiary/api/prompt",
+      ws: "ws://127.0.0.1:8188/apiary/ws",
+      wsPath: "/apiary/ws?clientId=job-1",
+    },
+  ];
+
+  for (const item of cases) {
+    assert(urls.comfyServerRoot(item.base) === item.root, `root for ${item.base}: ${urls.comfyServerRoot(item.base)}`);
+    assert(urls.comfyHttpUrl(item.base, "/prompt") === item.prompt, `prompt for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/upload/image") === item.prompt.replace(/\/prompt$/, "/upload/image"), `upload for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/history/abc") === item.prompt.replace(/\/prompt$/, "/history/abc"), `history for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/view") === item.prompt.replace(/\/prompt$/, "/view"), `view for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/queue") === item.prompt.replace(/\/prompt$/, "/queue"), `queue for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/object_info") === item.prompt.replace(/\/prompt$/, "/object_info"), `object_info for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/system_stats") === item.prompt.replace(/\/prompt$/, "/system_stats"), `system_stats for ${item.base}`);
+    assert(urls.comfyHttpUrl(item.base, "/interrupt") === item.prompt.replace(/\/prompt$/, "/interrupt"), `interrupt for ${item.base}`);
+    assert(urls.comfyWsUrl(item.base) === item.ws, `ws for ${item.base}: ${urls.comfyWsUrl(item.base)}`);
+    assert(urls.comfyWsRequestPath(item.base, "job-1") === item.wsPath, `ws path for ${item.base}`);
+    assert(!urls.comfyHttpUrl(item.base, "/prompt").includes("/api/api/api"), `no triple api for ${item.base}`);
+    if (!item.root.endsWith("/api")) {
+      assert(!urls.comfyWsUrl(item.base).includes("/api/ws"), `websocket stays off /api/ws for ${item.base}`);
+    }
+  }
+
+  const prevBase = process.env.COMFYUI_BASE_URL;
+  const prevAuth = process.env.COMFYUI_AUTH_HEADER;
+  const prevSettings = storage.getSettings();
+  const mp4 = fs.readFileSync(tinyMp4());
+  const shot = storage.listShots(SAMPLE_PROJECT_ID).find((item) => item.startImagePath);
+  assert(shot?.startImagePath, "url test needs a still");
+
+  async function withStandin(
+    prefix: string,
+    run: (base: string, seen: string[]) => Promise<void>
+  ): Promise<void> {
+    const seen: string[] = [];
+    const sockets = new Set<import("net").Socket>();
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      seen.push(`${req.method} ${url.pathname}`);
+      const local = prefix
+        ? url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)
+          ? url.pathname.slice(prefix.length) || "/"
+          : ""
+        : url.pathname;
+      if (req.method === "GET" && local === "/api/system_stats") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.method === "GET" && local === "/api/object_info") {
+        res.writeHead(404);
+        res.end("missing");
+        return;
+      }
+      if (req.method === "GET" && local === "/api/queue") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+        return;
+      }
+      if (req.method === "POST" && local === "/api/upload/image") {
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ name: "start.png", subfolder: "", type: "input" }));
+        });
+        return;
+      }
+      if (req.method === "POST" && local === "/api/prompt") {
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ prompt_id: "api-route-1", node_errors: {} }));
+        });
+        return;
+      }
+      if (req.method === "GET" && local === "/api/history/api-route-1") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            "api-route-1": {
+              status: { status_str: "success", completed: true },
+              outputs: { "7": { images: [{ filename: "api-route.mp4", subfolder: "", type: "output" }] } },
+            },
+          })
+        );
+        return;
+      }
+      if (req.method === "GET" && local === "/api/view") {
+        res.writeHead(200, { "Content-Type": "video/mp4" });
+        res.end(mp4);
+        return;
+      }
+      if (req.method === "POST" && local === "/api/interrupt") {
+        res.writeHead(200);
+        res.end("ok");
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    });
+    server.on("upgrade", (req, socket) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      seen.push(`GET ${url.pathname}`);
+      const expected = `${prefix}/ws`;
+      if (url.pathname !== expected) {
+        socket.destroy();
+        return;
+      }
+      const key = String(req.headers["sec-websocket-key"] || "");
+      const accept = crypto
+        .createHash("sha1")
+        .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+        .digest("base64");
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+          accept +
+          "\r\n\r\n"
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const origin = `http://127.0.0.1:${port}`;
+    try {
+      await run(`${origin}${prefix}`, seen);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  try {
+    delete process.env.COMFYUI_AUTH_HEADER;
+    for (const suffix of ["", "/", "/api", "/api/"]) {
+      await withStandin("", async (base, seen) => {
+        process.env.COMFYUI_BASE_URL = `${base}${suffix}`;
+        storage.saveSettings({ provider: "comfyui", comfyuiBaseUrl: "http://127.0.0.1:9", comfyuiWorkflow: "svd" });
+        const probe = await comfy.probeComfyui("http://127.0.0.1:9");
+        assert(probe.ok, `probe with suffix ${suffix || "(none)"}: ${probe.message}`);
+        const info = await comfy.fetchComfyObjectInfo(`${base}${suffix}`);
+        assert(!info.ok && info.status === 404, `stand-in /api/object_info is 404 for suffix ${suffix || "(none)"}`);
+        const job = storage.createJob({
+          projectId: SAMPLE_PROJECT_ID,
+          shotId: shot!.id,
+          prompt: shot!.prompt,
+          presetId: shot!.presetId,
+          provider: "comfyui",
+          imagePath: shot!.startImagePath!,
+          durationSec: 2,
+          status: "queued",
+        });
+        await comfy.runComfyuiGenerate(job.id);
+        const done = storage.getJob(job.id);
+        assert(done?.status === "completed", `api routes suffix ${suffix || "(none)"}: ${done?.error}`);
+        const opened = await socketMod.openComfySocket({
+          base: `${base}${suffix}`,
+          clientId: job.id,
+          headers: {},
+        });
+        opened.close();
+        const cancelJob = storage.createJob({
+          projectId: SAMPLE_PROJECT_ID,
+          shotId: shot!.id,
+          prompt: shot!.prompt,
+          presetId: shot!.presetId,
+          provider: "comfyui",
+          imagePath: shot!.startImagePath!,
+          status: "running",
+        });
+        providers.requestCancel(cancelJob.id);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const httpCalls = seen.filter((entry) => !entry.endsWith(" /ws"));
+        assert(
+          httpCalls.every((entry) => entry.includes(" /api/")),
+          `HTTP stayed on /api/* for suffix ${suffix || "(none)"}: ${httpCalls.join(", ")}`
+        );
+        assert(seen.some((entry) => entry === "GET /api/system_stats"), `system_stats for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "GET /api/object_info"), `object_info for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "POST /api/upload/image"), `upload for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "POST /api/prompt"), `prompt for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "GET /api/history/api-route-1"), `history for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "GET /api/view"), `view for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "GET /api/queue"), `queue for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "POST /api/interrupt"), `interrupt for suffix ${suffix || "(none)"}`);
+        assert(seen.some((entry) => entry === "GET /ws"), `websocket stayed on /ws for suffix ${suffix || "(none)"}`);
+        assert(!seen.some((entry) => entry.includes("/api/ws")), `no /api/ws for suffix ${suffix || "(none)"}`);
+        assert(!seen.some((entry) => / (\/prompt|\/history\/|\/view|\/queue|\/object_info|\/system_stats|\/upload\/image|\/interrupt)$/.test(entry)), `no unprefixed HTTP for suffix ${suffix || "(none)"}`);
+      });
+    }
+
+    for (const suffix of ["", "/api"]) {
+      await withStandin("/comfy", async (base, seen) => {
+        process.env.COMFYUI_BASE_URL = `${base}${suffix}`;
+        storage.saveSettings({ provider: "comfyui", comfyuiBaseUrl: "http://127.0.0.1:9", comfyuiWorkflow: "svd" });
+        const probe = await comfy.probeComfyui("http://127.0.0.1:9");
+        assert(probe.ok, `proxy probe ${suffix || "(none)"}: ${probe.message}`);
+        const job = storage.createJob({
+          projectId: SAMPLE_PROJECT_ID,
+          shotId: shot!.id,
+          prompt: shot!.prompt,
+          presetId: shot!.presetId,
+          provider: "comfyui",
+          imagePath: shot!.startImagePath!,
+          durationSec: 2,
+          status: "queued",
+        });
+        await comfy.runComfyuiGenerate(job.id);
+        const done = storage.getJob(job.id);
+        assert(done?.status === "completed", `proxy api routes ${suffix || "(none)"}: ${done?.error}`);
+        assert(seen.some((entry) => entry === "POST /comfy/api/prompt"), `proxy prompt ${suffix || "(none)"}: ${seen.join(", ")}`);
+        assert(seen.some((entry) => entry === "GET /comfy/ws"), `proxy websocket ${suffix || "(none)"}`);
+        assert(!seen.some((entry) => entry.includes("/comfy/api/ws")), "proxy websocket is not under /api");
+        assert(!seen.some((entry) => entry.includes("/comfy/api/api/")), "proxy base with /api does not double the prefix");
+      });
+    }
+  } finally {
+    if (prevBase === undefined) delete process.env.COMFYUI_BASE_URL;
+    else process.env.COMFYUI_BASE_URL = prevBase;
+    if (prevAuth === undefined) delete process.env.COMFYUI_AUTH_HEADER;
+    else process.env.COMFYUI_AUTH_HEADER = prevAuth;
+    storage.saveSettings({
+      provider: prevSettings.provider,
+      comfyuiBaseUrl: prevSettings.comfyuiBaseUrl,
+      comfyuiWorkflow: prevSettings.comfyuiWorkflow,
+    });
+  }
+}
+
 async function main() {
   await checkPreflight();
+  await checkComfyUrls();
   await checkComfyObjectInfo();
   await checkCustomGraphs();
   await checkVimooExample();
@@ -7587,12 +7927,12 @@ async function main() {
   let postedWorkflow = "";
   const standin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -7600,7 +7940,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -7616,7 +7956,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname === "/history/standin-1") {
+    if (req.method === "GET" && url.pathname === "/api/history/standin-1") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -7630,7 +7970,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -7669,12 +8009,12 @@ async function main() {
   let wanBody = "";
   const wanStandin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -7682,7 +8022,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -7694,7 +8034,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname === "/history/standin-wan") {
+    if (req.method === "GET" && url.pathname === "/api/history/standin-wan") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -7708,7 +8048,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -7775,12 +8115,12 @@ async function main() {
   let flfBody = "";
   const flfStandin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         flfUploads += 1;
@@ -7790,7 +8130,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -7803,7 +8143,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname === "/history/standin-flf") {
+    if (req.method === "GET" && url.pathname === "/api/history/standin-flf") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -7817,7 +8157,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -8044,12 +8384,12 @@ async function main() {
   let ltxBodies: string[] = [];
   const ltxStandin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -8057,7 +8397,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -8070,7 +8410,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname.startsWith("/history/")) {
+    if (req.method === "GET" && url.pathname.startsWith("/api/history/")) {
       const promptId = url.pathname.split("/").pop();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -8085,7 +8425,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -8234,12 +8574,12 @@ async function main() {
   const ltx25Bodies: string[] = [];
   const ltx25Standin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       ltx25Uploads += 1;
       const name = `ltx25-${ltx25Uploads}.png`;
       req.resume();
@@ -8249,7 +8589,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -8261,7 +8601,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname.startsWith("/history/")) {
+    if (req.method === "GET" && url.pathname.startsWith("/api/history/")) {
       const promptId = url.pathname.split("/").pop();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -8274,7 +8614,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -8376,12 +8716,12 @@ async function main() {
   const h3Bodies: string[] = [];
   const h3Standin = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       h3Uploads += 1;
       req.resume();
       req.on("end", () => {
@@ -8391,7 +8731,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -8404,7 +8744,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname.startsWith("/history/")) {
+    if (req.method === "GET" && url.pathname.startsWith("/api/history/")) {
       const promptId = url.pathname.split("/").pop();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -8419,7 +8759,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -8543,7 +8883,7 @@ async function main() {
   const remote = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const authed = req.headers.authorization === secret;
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       if (!authed) {
         res.writeHead(401, { "Content-Type": "text/plain" });
         res.end("unauthorized");
@@ -8554,7 +8894,7 @@ async function main() {
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(authed ? 200 : 401, { "Content-Type": "application/json" });
@@ -8562,7 +8902,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       let body = "";
       req.on("data", (chunk) => {
         body += chunk;
@@ -8589,7 +8929,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname === "/history/standin-remote") {
+    if (req.method === "GET" && url.pathname === "/api/history/standin-remote") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -8601,7 +8941,7 @@ async function main() {
       );
       return;
     }
-    if (req.method === "GET" && url.pathname === "/view") {
+    if (req.method === "GET" && url.pathname === "/api/view") {
       res.writeHead(200, { "Content-Type": "video/mp4" });
       res.end(mp4);
       return;
@@ -8649,12 +8989,12 @@ async function main() {
 
   const oomServer = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -8662,7 +9002,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -8670,7 +9010,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "GET" && url.pathname === "/history/standin-oom") {
+    if (req.method === "GET" && url.pathname === "/api/history/standin-oom") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -8709,12 +9049,12 @@ async function main() {
 
   const missingServer = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end("{}");
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -8722,7 +9062,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       req.resume();
       req.on("end", () => {
         res.writeHead(400, { "Content-Type": "application/json" });
@@ -8760,12 +9100,12 @@ async function main() {
 
   const nodeServer = await listen((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname === "/system_stats") {
+    if (req.method === "GET" && url.pathname === "/api/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end("{}");
       return;
     }
-    if (req.method === "POST" && url.pathname === "/upload/image") {
+    if (req.method === "POST" && url.pathname === "/api/upload/image") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -8773,7 +9113,7 @@ async function main() {
       });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/prompt") {
+    if (req.method === "POST" && url.pathname === "/api/prompt") {
       req.resume();
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "application/json" });

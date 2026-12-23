@@ -116,8 +116,8 @@ export async function queueClipUpscale(
   if (!fetched.ok && !standIn) {
     const where = fetched.publicUrl || "the ComfyUI server";
     const detail = fetched.timedOut
-      ? `ComfyUI did not answer GET /object_info at ${where} within ${fetched.detail}.`
-      : `ComfyUI at ${where} did not return /object_info (${fetched.detail}).`;
+      ? `ComfyUI did not answer GET /api/object_info at ${where} within ${fetched.detail}.`
+      : `ComfyUI at ${where} did not return /api/object_info (${fetched.detail}).`;
     return { ok: false, status: 400, error: `${detail} The upscale was not queued.` };
   }
   if (fetched.ok) {

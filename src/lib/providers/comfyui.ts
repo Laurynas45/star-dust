@@ -76,6 +76,7 @@ import {
   type CustomGraph,
 } from "../custom-workflow";
 import { loadCustomGraphById } from "../custom-workflow-files";
+import { comfyHttpUrl, comfyServerRoot } from "../comfy-url";
 import { ComfyGraphId, ComfyWorkflowId, LoraRef, isComfyWorkflowId, isCustomGraphId } from "../types";
 import {
   WAN_FPS,
@@ -118,7 +119,7 @@ export function publicComfyUrl(url: string): string {
     parsed.password = "";
     parsed.search = "";
     parsed.hash = "";
-    return parsed.toString().replace(/\/$/, "");
+    return parsed.toString().replace(/\/+$/, "");
   } catch {
     return url.replace(/[\r\n]/g, "");
   }
@@ -129,9 +130,9 @@ export function resolveComfyBase(settings: { comfyuiBaseUrl: string }): {
   source: "env" | "settings";
 } {
   const fromEnv = process.env.COMFYUI_BASE_URL?.trim();
-  if (fromEnv) return { base: fromEnv.replace(/\/$/, ""), source: "env" };
+  if (fromEnv) return { base: fromEnv.replace(/\/+$/, ""), source: "env" };
   const stored = (settings.comfyuiBaseUrl || "http://127.0.0.1:8188").trim() || "http://127.0.0.1:8188";
-  return { base: stored.replace(/\/$/, ""), source: "settings" };
+  return { base: stored.replace(/\/+$/, ""), source: "settings" };
 }
 
 export function comfyAuthConfigured(): boolean {
@@ -663,7 +664,7 @@ async function uploadComfyImage(
   absPath: string,
   label: string
 ): Promise<string> {
-  const uploadUrl = `${base}/upload/image`;
+  const uploadUrl = comfyHttpUrl(base, "/upload/image");
   const bytes = fs.readFileSync(absPath);
   const form = new FormData();
   form.append("image", new Blob([bytes]), path.basename(absPath));
@@ -703,10 +704,10 @@ function collectFiles(value: unknown, found: ComfyFile[]) {
   for (const nested of Object.values(record)) collectFiles(nested, found);
 }
 
-/** GET /queue. A miss is not an error: the job still polls /history. */
+/** GET /api/queue. A miss is not an error: the job still polls /api/history. */
 async function fetchComfyQueue(base: string): Promise<unknown | null> {
   try {
-    const res = await comfyFetch(`${base}/queue`, { signal: AbortSignal.timeout(4000) });
+    const res = await comfyFetch(comfyHttpUrl(base, "/queue"), { signal: AbortSignal.timeout(4000) });
     if (!res.ok) {
       await res.arrayBuffer().catch(() => undefined);
       return null;
@@ -728,7 +729,7 @@ function historyError(entry: { status?: { status_str?: string; messages?: unknow
 }
 
 /**
- * Queues the selected graph, polls /history, and downloads the file.
+ * Queues the selected graph, polls /api/history, and downloads the file.
  * Shipped graphs are SVD, Wan 2.2 TI2V-5B, Wan 2.2 14B FLF2V, LTX-2.3, LTX-2.5, and MiniMax H3.
  * A custom graph is the API export named by the mapping in data/workflows.
  * Not a node editor. If the server is down, or it reports OOM or a missing node or model, the job fails.
@@ -751,7 +752,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     }
   }
   const { base, source } = resolveComfyBase(settings);
-  const healthUrl = `${base}/system_stats`;
+  const healthUrl = comfyHttpUrl(base, "/system_stats");
 
   let health: Response;
   try {
@@ -793,7 +794,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
   const readiness = await checkComfyServer([plan.workflow], { base, source }, [], sparkOn);
   const customLoadsLoras = customGraph != null && customGraph.map.model.length > 0;
   const requestedLoras = shouldInjectLoras(plan.workflow) || customLoadsLoras ? lorasForJob(job) : [];
-  // Stand-in servers used in tests do not expose /object_info. A real ComfyUI does.
+  // Stand-in servers used in tests do not expose /api/object_info. A real ComfyUI does.
   // The render API refuses a 404 before a job exists. Here, 404 keeps the older path.
   if (!(readiness.httpStatus === 404 && !readiness.reachable) && readiness.blocksQueue) {
     fail(
@@ -949,7 +950,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
   ).workflow;
   workflow = applySampler(workflow, plan.workflow, samplerForJob(job), customGraph);
 
-  // Stand-in servers used in tests do not expose /object_info. Leave the graph alone then.
+  // Stand-in servers used in tests do not expose /api/object_info. Leave the graph alone then.
   // A real ComfyUI lists required inputs. Omitted ones fail validation, and the server does not fill defaults.
   if (readiness.reachable && readiness.objectInfo !== undefined) {
     const slots = isComfyWorkflowId(plan.workflow) ? modelSlotsFor(plan.workflow) : literalModelSlots(workflow);
@@ -976,7 +977,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
   progressWatch = watch;
   await watch.ready;
 
-  const promptUrl = `${base}/prompt`;
+  const promptUrl = comfyHttpUrl(base, "/prompt");
   let promptRes: Response;
   try {
     promptRes = await comfyFetch(promptUrl, {
@@ -1014,7 +1015,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
   updateJob(jobId, { remoteId: queued.prompt_id, progress: 25 });
   watch.setPromptId(queued.prompt_id);
 
-  const historyUrl = `${base}/history/${queued.prompt_id}`;
+  const historyUrl = comfyHttpUrl(base, `/history/${queued.prompt_id}`);
   type HistoryEntry = {
     outputs?: unknown;
     status?: { status_str?: string; completed?: boolean; messages?: unknown };
@@ -1078,7 +1079,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     fail(jobId, `ComfyUI at ${publicComfyUrl(historyUrl)} finished without an output file.`);
   }
 
-  const view = new URL(`${base}/view`);
+  const view = new URL(comfyHttpUrl(base, "/view"));
   view.searchParams.set("filename", file.filename);
   view.searchParams.set("subfolder", file.subfolder || "");
   view.searchParams.set("type", file.type || "output");
@@ -1133,7 +1134,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
 /**
  * Uploads a finished clip, queues the upscale graph, and stores a new take.
  * The source file is not replaced. Clip checks run on the downloaded file.
- * A stand-in with no /object_info (HTTP 404) still queues, the same as a render.
+ * A stand-in with no /api/object_info (HTTP 404) still queues, the same as a render.
  */
 export async function runComfyUpscale(jobId: string): Promise<void> {
   const initial = getJob(jobId);
@@ -1152,7 +1153,7 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
   }
 
   const { base, source: hostSource } = resolveComfyBase(getSettings());
-  const healthUrl = `${base}/system_stats`;
+  const healthUrl = comfyHttpUrl(base, "/system_stats");
   let health: Response;
   try {
     health = await comfyFetch(healthUrl, { signal: AbortSignal.timeout(8000) });
@@ -1245,7 +1246,7 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
     progressWatch = watch;
     await watch.ready;
 
-    const promptUrl = `${base}/prompt`;
+    const promptUrl = comfyHttpUrl(base, "/prompt");
     let promptRes: Response;
     try {
       promptRes = await comfyFetch(promptUrl, {
@@ -1283,7 +1284,7 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
     updateJob(jobId, { remoteId: queued.prompt_id, progress: 25 });
     watch.setPromptId(queued.prompt_id);
 
-    const historyUrl = `${base}/history/${queued.prompt_id}`;
+    const historyUrl = comfyHttpUrl(base, `/history/${queued.prompt_id}`);
     type HistoryEntry = {
       outputs?: unknown;
       status?: { status_str?: string; completed?: boolean; messages?: unknown };
@@ -1328,7 +1329,7 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
       fail(jobId, `ComfyUI at ${publicComfyUrl(historyUrl)} finished without an output file.`);
     }
 
-    const view = new URL(`${base}/view`);
+    const view = new URL(comfyHttpUrl(base, "/view"));
     view.searchParams.set("filename", file.filename);
     view.searchParams.set("subfolder", file.subfolder || "");
     view.searchParams.set("type", file.type || "output");
@@ -1420,12 +1421,12 @@ function failureDetail(err: unknown, publicUrl: string): string {
   return message.replace(/\s+/g, " ").trim().slice(0, 180) || "request failed";
 }
 
-/** GET /object_info. Times out instead of waiting on a server that accepts and never answers. */
+/** GET /api/object_info. Times out instead of waiting on a server that accepts and never answers. */
 export async function fetchComfyObjectInfo(base: string): Promise<ComfyObjectInfoFetch> {
   const timeoutMs = objectInfoTimeoutMs();
-  const root = base.replace(/\/$/, "");
+  const root = comfyServerRoot(base);
   const publicUrl = publicComfyUrl(root);
-  const url = `${root}/object_info`;
+  const url = comfyHttpUrl(base, "/object_info");
   try {
     const res = await comfyFetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) {
@@ -1496,7 +1497,7 @@ export async function checkComfyServer(
   spark = false
 ): Promise<ReturnType<typeof serverCheck>> {
   const resolved = override
-    ? { base: override.base.replace(/\/$/, ""), source: override.source }
+    ? { base: override.base.replace(/\/+$/, ""), source: override.source }
     : resolveComfyBase(getSettings());
   const prepared = prepareGraphChecks(ids);
   if (ids.length > 0 && prepared.runnable.length === 0) {
@@ -1560,7 +1561,7 @@ export async function probeComfyui(baseUrl: string): Promise<{
 }> {
   const resolved = resolveComfyBase({ comfyuiBaseUrl: baseUrl });
   const authConfigured = comfyAuthConfigured();
-  const url = `${resolved.base}/system_stats`;
+  const url = comfyHttpUrl(resolved.base, "/system_stats");
   const where = publicComfyUrl(url);
   const sourceLabel = resolved.source === "env" ? "COMFYUI_BASE_URL" : "the saved URL";
   try {
