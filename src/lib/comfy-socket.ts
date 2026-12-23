@@ -7,6 +7,7 @@ import crypto from "crypto";
 import http from "http";
 import https from "https";
 import type { Socket } from "net";
+import { comfyServerRoot, comfyWsRequestPath } from "./comfy-url";
 
 export type ComfySocket = {
   onText: (handler: (text: string) => void) => void;
@@ -90,13 +91,12 @@ export function openComfySocket(options: {
   const timeoutMs = options.timeoutMs ?? 4000;
   let root: URL;
   try {
-    root = new URL(options.base);
+    root = new URL(comfyServerRoot(options.base));
   } catch {
     return Promise.reject(new Error("websocket unavailable"));
   }
-  const secure = root.protocol === "https:";
-  const prefix = root.pathname.replace(/\/$/, "");
-  const path = `${prefix}/ws?clientId=${encodeURIComponent(options.clientId)}`;
+  const secure = root.protocol === "https:" || root.protocol === "wss:";
+  const path = comfyWsRequestPath(options.base, options.clientId);
   const headers: Record<string, string> = {
     ...options.headers,
     Connection: "Upgrade",

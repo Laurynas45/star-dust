@@ -1,5 +1,5 @@
 /**
- * Loads the shipped graphs and turns a fetched /object_info body into a check.
+ * Loads the shipped graphs and turns a fetched /api/object_info body into a check.
  * No HTTP here, so the ComfyUI client can import this without a cycle.
  */
 

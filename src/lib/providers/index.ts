@@ -6,6 +6,7 @@ import { runMockGenerate } from "./mock";
 import { runFalGenerate } from "./fal";
 import { runReplicateGenerate } from "./replicate";
 import { clearJobActivity } from "../job-activity";
+import { comfyHttpUrl } from "../comfy-url";
 import { comfyAuthHeaders, resolveComfyBase, runComfyuiGenerate, runComfyUpscale } from "./comfyui";
 
 let chain: Promise<void> = Promise.resolve();
@@ -96,7 +97,7 @@ export function requestCancel(jobId: string) {
   killFfmpeg(jobId);
   if (job.provider === "comfyui" || job.upscale) {
     const base = resolveComfyBase(getSettings()).base;
-    void fetch(`${base}/interrupt`, { method: "POST", headers: comfyAuthHeaders() }).catch(() => undefined);
+    void fetch(comfyHttpUrl(base, "/interrupt"), { method: "POST", headers: comfyAuthHeaders() }).catch(() => undefined);
   }
   return updated;
 }

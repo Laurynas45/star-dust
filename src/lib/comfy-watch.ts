@@ -1,6 +1,6 @@
 /**
  * Follow one ComfyUI prompt. A socket that never opens does not fail the job.
- * Queue position comes from GET /queue when that body is usable.
+ * Queue position comes from GET /api/queue when that body is usable.
  */
 import { openComfySocket, type ComfySocket } from "./comfy-socket";
 import {

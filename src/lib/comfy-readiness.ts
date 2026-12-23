@@ -1,5 +1,5 @@
 /**
- * Compares a shipped ComfyUI API graph with GET /object_info.
+ * Compares a shipped ComfyUI API graph with GET /api/object_info.
  * Pure: no network, no disk, no secrets.
  *
  * ComfyUI's node map (server.py node_info) is `{ [class_type]: { input, output, name, ... } }`.
@@ -273,7 +273,7 @@ export function checkLoraFiles(objectInfo: unknown, loras: readonly LoraRef[]): 
   if (!isRecord(objectInfo)) {
     const issue = loraIssue(
       names[0] ?? "",
-      "ComfyUI answered GET /object_info, but the body was not a map of node class names. Update ComfyUI and run this check again. The render does not start."
+      "ComfyUI answered GET /api/object_info, but the body was not a map of node class names. Update ComfyUI and run this check again. The render does not start."
     );
     return { ok: false, blocksQueue: true, missing: [issue] };
   }
@@ -441,7 +441,7 @@ export function checkComfyReadiness(
       classType: "object_info",
       nodeId: "",
       nextStep:
-        "ComfyUI answered GET /object_info, but the body was not a map of node class names. Update ComfyUI and run this check again.",
+        "ComfyUI answered GET /api/object_info, but the body was not a map of node class names. Update ComfyUI and run this check again.",
     };
     return {
       ok: false,
@@ -901,16 +901,16 @@ export function hostPhrase(check: Pick<ComfyServerCheck, "source" | "url">, reve
 export function describeUnreachable(check: ComfyServerCheck, revealUrl: boolean): string {
   const where = hostPhrase(check, revealUrl);
   if (check.timedOut) {
-    return `ComfyUI did not answer GET /object_info at ${where} within ${check.detail}. The check stopped instead of waiting.`;
+    return `ComfyUI did not answer GET /api/object_info at ${where} within ${check.detail}. The check stopped instead of waiting.`;
   }
   if (check.detail === "body was not JSON") {
-    return `ComfyUI at ${where} returned a body for GET /object_info that was not JSON.`;
+    return `ComfyUI at ${where} returned a body for GET /api/object_info that was not JSON.`;
   }
   if (check.httpStatus === 401 || check.httpStatus === 403) {
-    return `ComfyUI at ${where} returned HTTP ${check.httpStatus} for GET /object_info. For a remote GPU, set COMFYUI_AUTH_HEADER in the environment. The value is not stored and is not shown here.`;
+    return `ComfyUI at ${where} returned HTTP ${check.httpStatus} for GET /api/object_info. For a remote GPU, set COMFYUI_AUTH_HEADER in the environment. The value is not stored and is not shown here.`;
   }
   if (check.httpStatus) {
-    return `ComfyUI at ${where} returned HTTP ${check.httpStatus} for GET /object_info.`;
+    return `ComfyUI at ${where} returned HTTP ${check.httpStatus} for GET /api/object_info.`;
   }
   return `ComfyUI unreachable at ${where} (${check.detail || "request failed"}).`;
 }

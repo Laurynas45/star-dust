@@ -228,7 +228,7 @@ export function applyComfyMessage(
   return snapshot;
 }
 
-/** Position in `GET /queue`. Pending is 1-based. Null when the body is not a queue. */
+/** Position in `GET /api/queue`. Pending is 1-based. Null when the body is not a queue. */
 export function queuePlacement(body: unknown, promptId: string): QueuePlacement | null {
   if (!body || typeof body !== "object" || !promptId) return null;
   const record = body as { queue_running?: unknown; queue_pending?: unknown };

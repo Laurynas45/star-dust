@@ -538,7 +538,7 @@ export default function SettingsPage() {
               ? "COMFYUI_AUTH_HEADER is present and is sent as Authorization. The value is not shown."
               : "Set COMFYUI_AUTH_HEADER if the server expects an Authorization value. It is not stored."}{" "}
             Star Dust posts <code>{graphBlurb(settings.comfyuiWorkflow, settings.customWorkflows ?? []).file}</code>, polls{" "}
-            <code>/history</code>, and downloads the video. A down server, a missing model or node, or an
+            <code>/api/history</code>, and downloads the video. A down server, a missing model or node, or an
             out-of-memory error fails the job instead of leaving it running.
           </p>
           {probeMsg && <p className="mt-2 text-xs text-white">{probeMsg}</p>}
