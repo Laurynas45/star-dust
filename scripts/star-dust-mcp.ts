@@ -12,6 +12,7 @@ import { z } from "zod";
 import { parseLoraList } from "../src/lib/loras";
 import { parseCfgValue, parseStepsValue } from "../src/lib/sampler";
 import { parseSparseValue } from "../src/lib/sparse-attention";
+import { parseStepCacheValue } from "../src/lib/step-cache";
 import { COMFY_WORKFLOWS } from "../src/lib/provider-info";
 import { MAX_BATCH_SHOTS, batchAddedText, sortByFileName, type RejectedStill } from "../src/lib/shot-batch";
 import {
@@ -25,6 +26,7 @@ import {
   type ComfyGraphId,
   type LoraRef,
   type SparseAttentionMode,
+  type StepCacheMode,
 } from "../src/lib/types";
 
 const DEFAULT_STUDIO_URL = "http://localhost:3000";
@@ -586,6 +588,7 @@ async function createProject(
     steps?: number | null;
     cfg?: number | null;
     sparseAttention?: SparseAttentionMode | null;
+    stepCache?: StepCacheMode | null;
   }
 ): Promise<CallToolResult> {
   const name = args.name.trim();
@@ -600,12 +603,15 @@ async function createProject(
   if (!sampler.ok) return failResult(sampler.error);
   const sparse = readSparseArg(args.sparseAttention);
   if (!sparse.ok) return failResult(sparse.error);
+  const stepCache = readStepCacheArg(args.stepCache);
+  if (!stepCache.ok) return failResult(stepCache.error);
   const result = await client.postJson("/api/projects", {
     name,
     description: args.description?.trim() ?? "",
     ...(loras ? { loras } : {}),
     ...sampler.body,
     ...sparse.body,
+    ...stepCache.body,
   });
   if (!result.ok || asRecord(result.json)?.ok === false) return client.fail(result);
   const project = asRecord(result.json);
@@ -619,6 +625,7 @@ async function createProject(
     steps: typeof project?.steps === "number" ? project.steps : sampler.body.steps ?? null,
     cfg: typeof project?.cfg === "number" ? project.cfg : sampler.body.cfg ?? null,
     sparseAttention: project?.sparseAttention === "spark" || project?.sparseAttention === "off" ? project.sparseAttention : sparse.body.sparseAttention ?? null,
+    stepCache: project?.stepCache === "forecast" || project?.stepCache === "off" ? project.stepCache : stepCache.body.stepCache ?? null,
   });
 }
 
@@ -630,6 +637,16 @@ function readSparseArg(
   if (!parsed.ok) return parsed;
   if (parsed.value == null) return { ok: true, body: {} };
   return { ok: true, body: { sparseAttention: parsed.value } };
+}
+
+function readStepCacheArg(
+  value: StepCacheMode | null | undefined
+): { ok: true; body: { stepCache?: StepCacheMode } } | { ok: false; error: string } {
+  if (value == null) return { ok: true, body: {} };
+  const parsed = parseStepCacheValue(value, "stepCache");
+  if (!parsed.ok) return parsed;
+  if (parsed.value == null) return { ok: true, body: {} };
+  return { ok: true, body: { stepCache: parsed.value } };
 }
 
 function readSamplerArgs(
@@ -735,6 +752,7 @@ type AddShotArgs = {
   steps?: number | null;
   cfg?: number | null;
   sparseAttention?: SparseAttentionMode | null;
+  stepCache?: StepCacheMode | null;
 };
 
 async function addShot(client: StarDustClient, args: AddShotArgs): Promise<CallToolResult> {
@@ -767,6 +785,8 @@ async function addShot(client: StarDustClient, args: AddShotArgs): Promise<CallT
   if (!sampler.ok) return failResult(sampler.error);
   const sparse = readSparseArg(args.sparseAttention);
   if (!sparse.ok) return failResult(sparse.error);
+  const stepCache = readStepCacheArg(args.stepCache);
+  if (!stepCache.ok) return failResult(stepCache.error);
   const start = await loadStill(client, args.imagePath, args.imageUrl, "a start image");
   if (!start) return failResult("Pass imagePath (a local file) or imageUrl (http or https).");
   const end = await loadStill(client, args.endImagePath, args.endImageUrl, "an end image");
@@ -790,6 +810,7 @@ async function addShot(client: StarDustClient, args: AddShotArgs): Promise<CallT
   if (sampler.body.steps != null) form.append("steps", String(sampler.body.steps));
   if (sampler.body.cfg != null) form.append("cfg", String(sampler.body.cfg));
   if (sparse.body.sparseAttention) form.append("sparseAttention", sparse.body.sparseAttention);
+  if (stepCache.body.stepCache) form.append("stepCache", stepCache.body.stepCache);
 
   const result = await client.postForm(`/api/projects/${encodeURIComponent(projectId)}/shots`, form);
   if (!result.ok || asRecord(result.json)?.ok === false) {
@@ -825,6 +846,10 @@ async function addShot(client: StarDustClient, args: AddShotArgs): Promise<CallT
       shot?.sparseAttention === "spark" || shot?.sparseAttention === "off"
         ? shot.sparseAttention
         : sparse.body.sparseAttention ?? null,
+    stepCache:
+      shot?.stepCache === "forecast" || shot?.stepCache === "off"
+        ? shot.stepCache
+        : stepCache.body.stepCache ?? null,
   });
 }
 
@@ -847,6 +872,7 @@ type AddShotsArgs = {
   steps?: number | null;
   cfg?: number | null;
   sparseAttention?: SparseAttentionMode | null;
+  stepCache?: StepCacheMode | null;
 };
 
 function rejectedStills(value: unknown): RejectedStill[] {
@@ -897,6 +923,8 @@ async function addShots(client: StarDustClient, args: AddShotsArgs): Promise<Cal
   if (!sampler.ok) return failResult(sampler.error);
   const sparse = readSparseArg(args.sparseAttention);
   if (!sparse.ok) return failResult(sparse.error);
+  const stepCache = readStepCacheArg(args.stepCache);
+  if (!stepCache.ok) return failResult(stepCache.error);
 
   const loaded: Still[] = [];
   for (const item of images) {
@@ -923,6 +951,7 @@ async function addShots(client: StarDustClient, args: AddShotsArgs): Promise<Cal
   if (sampler.body.steps != null) form.append("steps", String(sampler.body.steps));
   if (sampler.body.cfg != null) form.append("cfg", String(sampler.body.cfg));
   if (sparse.body.sparseAttention) form.append("sparseAttention", sparse.body.sparseAttention);
+  if (stepCache.body.stepCache) form.append("stepCache", stepCache.body.stepCache);
 
   const result = await client.postForm(`/api/projects/${encodeURIComponent(projectId)}/shots/batch`, form);
   if (!result.ok || asRecord(result.json)?.ok === false) {
@@ -1176,7 +1205,7 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
     {
       title: "Create project",
       description:
-        "Create a Star Dust project with POST /api/projects. Returns the project id for add_shot and start_render. loras is an optional list of { name, strength } for ComfyUI. At most 4. strength defaults to 1 and must be from -2 to 2. name is the file name ComfyUI lists. steps is an optional whole number from 1 to 100. cfg is an optional number from 0 to 30. Omit either one to keep the graph default. sparseAttention is off or spark. Omit it to leave sparse attention off.",
+        "Create a Star Dust project with POST /api/projects. Returns the project id for add_shot and start_render. loras is an optional list of { name, strength } for ComfyUI. At most 4. strength defaults to 1 and must be from -2 to 2. name is the file name ComfyUI lists. steps is an optional whole number from 1 to 100. cfg is an optional number from 0 to 30. Omit either one to keep the graph default. sparseAttention is off or spark. Omit it to leave sparse attention off. stepCache is off or forecast. Omit it to leave step cache off.",
       inputSchema: {
         name: z.string().describe("Project name."),
         description: z.string().optional().describe("Short description. Optional."),
@@ -1196,6 +1225,10 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
           .enum(["off", "spark"])
           .optional()
           .describe("Optional sparse attention. off leaves every graph as it is. spark inserts Model Sparse Attention (method spark-attn) on supported ComfyUI graphs. Omit to leave it off. Needs ComfyUI v0.48.0 or newer."),
+        stepCache: z
+          .enum(["off", "forecast"])
+          .optional()
+          .describe("Optional step cache. off leaves every graph as it is. forecast inserts ForecastCache on supported ComfyUI graphs. Omit to leave it off. Needs ComfyUI v0.50.0 or newer."),
       },
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
@@ -1206,7 +1239,7 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
     "add_shot",
     {
       title: "Add shot",
-      description: `Add one shot. The still is uploaded to POST /api/projects/{id}/shots, so the server stores it and runs its safety check. Pass imagePath (a local file) or imageUrl (http or https). durationSec is ${MIN_SHOT_SECONDS} to ${MAX_SHOT_SECONDS}. presetId is ${PRESET_LIST}. provider sets the studio provider the same way the Providers page does, and the next render uses it. comfyWorkflow (${GRAPH_LIST}), comfyLowMemory, and generatedAudio are stored on the shot. generatedAudio applies to LTX-2.3 and LTX-2.5. Omit it to inherit the project, which defaults to on for those graphs. Off saves a silent mp4. SVD, Wan, and custom:<slug> ignore it. loras is an optional list that replaces the project LoRA list. steps (1 to 100) and cfg (0 to 30) are optional and replace the project values. Omit one to inherit it. sparseAttention is off or spark. Omit it to inherit the project. The first shot cannot chain from a previous shot. Keys, credits, the licence gate, and ComfyUI readiness are still enforced when you render.`,
+      description: `Add one shot. The still is uploaded to POST /api/projects/{id}/shots, so the server stores it and runs its safety check. Pass imagePath (a local file) or imageUrl (http or https). durationSec is ${MIN_SHOT_SECONDS} to ${MAX_SHOT_SECONDS}. presetId is ${PRESET_LIST}. provider sets the studio provider the same way the Providers page does, and the next render uses it. comfyWorkflow (${GRAPH_LIST}), comfyLowMemory, and generatedAudio are stored on the shot. generatedAudio applies to LTX-2.3 and LTX-2.5. Omit it to inherit the project, which defaults to on for those graphs. Off saves a silent mp4. SVD, Wan, and custom:<slug> ignore it. loras is an optional list that replaces the project LoRA list. steps (1 to 100) and cfg (0 to 30) are optional and replace the project values. Omit one to inherit it. sparseAttention is off or spark. Omit it to inherit the project. stepCache is off or forecast. Omit it to inherit the project. The first shot cannot chain from a previous shot. Keys, credits, the licence gate, and ComfyUI readiness are still enforced when you render.`,
       inputSchema: {
         projectId: z.string().describe("Project id from create_project."),
         prompt: z.string().describe("Shot prompt. The server refuses sexual content involving a minor."),
@@ -1240,6 +1273,10 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
           .enum(["off", "spark"])
           .optional()
           .describe("Optional sparse attention for this shot. off leaves the graph as it is. spark inserts Model Sparse Attention. Omit to inherit the project. SVD and a graph that already has BlockSparseAttention are left unchanged."),
+        stepCache: z
+          .enum(["off", "forecast"])
+          .optional()
+          .describe("Optional step cache for this shot. off leaves the graph as it is. forecast inserts ForecastCache. Omit to inherit the project. A graph that already has ForecastCache, EasyCache, or LazyCache is left unchanged."),
       },
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
@@ -1250,7 +1287,7 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
     "add_shots",
     {
       title: "Add shots from stills",
-      description: `Add one shot per still. The stills are uploaded to POST /api/projects/{id}/shots/batch, so the server stores each start image and runs the same safety check as add_shot. images is a list of { imagePath } or { imageUrl }. At most ${MAX_BATCH_SHOTS}. Shots are appended in file-name order. prompt is optional. Leave it out and each shot uses the still's file name. durationSec is ${MIN_SHOT_SECONDS} to ${MAX_SHOT_SECONDS}. Omit it to use the preset length. presetId is ${PRESET_LIST}. provider sets the studio provider the same way add_shot does, and the next render uses it. comfyWorkflow (${GRAPH_LIST}), comfyLowMemory, and generatedAudio are stored on every new shot. generatedAudio applies to LTX-2.3 and LTX-2.5. Omit it to inherit the project. loras, steps (1 to 100), cfg (0 to 30), and sparseAttention (off or spark) match add_shot. Nothing is rendered. Keys, credits, the licence gate, and ComfyUI readiness are still enforced when you render.`,
+      description: `Add one shot per still. The stills are uploaded to POST /api/projects/{id}/shots/batch, so the server stores each start image and runs the same safety check as add_shot. images is a list of { imagePath } or { imageUrl }. At most ${MAX_BATCH_SHOTS}. Shots are appended in file-name order. prompt is optional. Leave it out and each shot uses the still's file name. durationSec is ${MIN_SHOT_SECONDS} to ${MAX_SHOT_SECONDS}. Omit it to use the preset length. presetId is ${PRESET_LIST}. provider sets the studio provider the same way add_shot does, and the next render uses it. comfyWorkflow (${GRAPH_LIST}), comfyLowMemory, and generatedAudio are stored on every new shot. generatedAudio applies to LTX-2.3 and LTX-2.5. Omit it to inherit the project. loras, steps (1 to 100), cfg (0 to 30), sparseAttention (off or spark), and stepCache (off or forecast) match add_shot. Nothing is rendered. Keys, credits, the licence gate, and ComfyUI readiness are still enforced when you render.`,
       inputSchema: {
         projectId: z.string().describe("Project id from create_project."),
         prompt: z
@@ -1292,6 +1329,10 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
           .enum(["off", "spark"])
           .optional()
           .describe("Optional sparse attention for every new shot. off leaves the graph as it is. spark inserts Model Sparse Attention. Omit to inherit the project."),
+        stepCache: z
+          .enum(["off", "forecast"])
+          .optional()
+          .describe("Optional step cache for every new shot. off leaves the graph as it is. forecast inserts ForecastCache. Omit to inherit the project."),
       },
       annotations: { readOnlyHint: false, openWorldHint: true },
     },

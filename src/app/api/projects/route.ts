@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { parseLoraList } from "@/lib/loras";
 import { readSamplerFields } from "@/lib/sampler";
 import { readSparseField } from "@/lib/sparse-attention";
+import { readStepCacheField } from "@/lib/step-cache";
 import { createProject, listProjects } from "@/lib/storage";
 import { LoraRef } from "@/lib/types";
 
@@ -26,6 +27,15 @@ export async function POST(req: NextRequest) {
   if (!sampler.ok) return NextResponse.json({ error: sampler.error }, { status: 400 });
   const sparse = readSparseField(body as Record<string, unknown>);
   if (!sparse.ok) return NextResponse.json({ error: sparse.error }, { status: 400 });
-  const project = createProject(name, description, loras, sampler, sparse.sparseAttention ?? null);
+  const stepCache = readStepCacheField(body as Record<string, unknown>);
+  if (!stepCache.ok) return NextResponse.json({ error: stepCache.error }, { status: 400 });
+  const project = createProject(
+    name,
+    description,
+    loras,
+    sampler,
+    sparse.sparseAttention ?? null,
+    stepCache.stepCache ?? null
+  );
   return NextResponse.json(project, { status: 201 });
 }

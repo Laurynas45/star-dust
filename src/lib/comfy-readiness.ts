@@ -37,6 +37,7 @@ import {
 } from "./provider-info";
 import { LORA_FOLDER } from "./loras";
 import { SPARK_METHOD, SPARSE_NODE_CLASS, SPARK_VERSION_SENTENCE } from "./sparse-attention";
+import { FORECAST_NODE_CLASS, FORECAST_VERSION_SENTENCE } from "./step-cache";
 import { ComfyGraphId, ComfyWorkflowId, LoraRef, isComfyWorkflowId, isCustomGraphId } from "./types";
 
 export const COMFY_CHECK_HONESTY =
@@ -339,6 +340,22 @@ export function checkSparkAttention(objectInfo: unknown): ReadinessIssue | null 
     allowed: choices ?? undefined,
     nextStep: `BlockSparseAttention on this server does not list method ${SPARK_METHOD}.${listed} ${SPARK_VERSION_SENTENCE} The render does not start.`,
   };
+}
+
+/**
+ * Step cache is on. The server must list ForecastCache.
+ * A missing node needs ComfyUI v0.50.0 or newer.
+ */
+export function checkForecastCache(objectInfo: unknown): ReadinessIssue | null {
+  if (!isRecord(objectInfo) || !isRecord(objectInfo[FORECAST_NODE_CLASS])) {
+    return {
+      kind: "node",
+      classType: FORECAST_NODE_CLASS,
+      nodeId: "",
+      nextStep: `ForecastCache is not in this server's /object_info. ${FORECAST_VERSION_SENTENCE} The render does not start.`,
+    };
+  }
+  return null;
 }
 
 function loraIssue(filename: string, nextStep: string): ReadinessIssue {

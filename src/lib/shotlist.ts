@@ -17,6 +17,7 @@ import { effectiveSeed } from "./input-key";
 import { parseLoraList } from "./loras";
 import { parseCfgValue, parseStepsValue } from "./sampler";
 import { parseSparseValue } from "./sparse-attention";
+import { parseStepCacheValue } from "./step-cache";
 import { loadCustomGraphById } from "./custom-workflow-files";
 import {
   COMFY_WORKFLOW_TITLES,
@@ -54,6 +55,7 @@ import {
   LoraRef,
   Project,
   SparseAttentionMode,
+  StepCacheMode,
   ProviderId,
   SeamFadeUnit,
   SeamMode,
@@ -90,6 +92,7 @@ const ROOT_KEYS = [
   "steps",
   "cfg",
   "sparseAttention",
+  "stepCache",
   "shots",
 ] as const;
 
@@ -113,6 +116,7 @@ const SHOT_KEYS = [
   "steps",
   "cfg",
   "sparseAttention",
+  "stepCache",
 ] as const;
 
 const IMAGE_KEYS = ["file", "role"] as const;
@@ -166,6 +170,11 @@ export interface ShotListShot {
    * spark inserts Model Sparse Attention. Omitted in an older file means null.
    */
   sparseAttention: SparseAttentionMode | null;
+  /**
+   * Null inherits the project. off leaves this shot's graph as it is.
+   * forecast inserts ForecastCache. Omitted in an older file means null.
+   */
+  stepCache: StepCacheMode | null;
 }
 
 export interface ShotListOutput {
@@ -209,6 +218,11 @@ export interface ShotListDocument {
    * Omitted in an older file means null.
    */
   sparseAttention: SparseAttentionMode | null;
+  /**
+   * Null and off leave the graph as it is. forecast inserts ForecastCache.
+   * Omitted in an older file means null.
+   */
+  stepCache: StepCacheMode | null;
   shots: ShotListShot[];
 }
 
@@ -247,6 +261,7 @@ export interface ShotRenderSettings {
   steps: number | null;
   cfg: number | null;
   sparseAttention: SparseAttentionMode | null;
+  stepCache: StepCacheMode | null;
   shots: Array<{
     prompt: string;
     durationSec: number;
@@ -268,6 +283,7 @@ export interface ShotRenderSettings {
     steps: number | null;
     cfg: number | null;
     sparseAttention: SparseAttentionMode | null;
+    stepCache: StepCacheMode | null;
   }>;
 }
 
@@ -455,6 +471,21 @@ function readSparseListField(
   return parsed.value;
 }
 
+/** Omitted or null means unset. "off" and "forecast" are the two settings. */
+function readStepCacheListField(
+  record: Record<string, unknown>,
+  where: string,
+  errors: string[]
+): StepCacheMode | null | undefined {
+  if (!("stepCache" in record) || record.stepCache == null) return null;
+  const parsed = parseStepCacheValue(record.stepCache, where);
+  if (!parsed.ok) {
+    errors.push(parsed.error);
+    return undefined;
+  }
+  return parsed.value;
+}
+
 function readOptionalFlag(value: unknown, where: string, errors: string[]): boolean | null | undefined {
   if (value === undefined || value === null) return null;
   if (typeof value !== "boolean") {
@@ -620,6 +651,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
   const projectSteps = readSamplerField(parsed, "steps", "steps", errors);
   const projectCfg = readSamplerField(parsed, "cfg", "cfg", errors);
   const projectSparse = readSparseListField(parsed, "sparseAttention", errors);
+  const projectStepCache = readStepCacheListField(parsed, "stepCache", errors);
   let projectLoras: LoraRef[] | undefined;
   if (!("loras" in parsed) || parsed.loras === undefined) projectLoras = [];
   else {
@@ -790,6 +822,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
       const shotSteps = readSamplerField(entry, "steps", `${label} steps`, errors);
       const shotCfg = readSamplerField(entry, "cfg", `${label} cfg`, errors);
       const shotSparse = readSparseListField(entry, `${label} sparse attention`, errors);
+      const shotStepCache = readStepCacheListField(entry, `${label} step cache`, errors);
       let shotLoras: LoraRef[] | null | undefined;
       if (!("loras" in entry) || entry.loras == null) shotLoras = null;
       else {
@@ -818,6 +851,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
         shotSteps === undefined ||
         shotCfg === undefined ||
         shotSparse === undefined ||
+        shotStepCache === undefined ||
         starts !== 1 ||
         ends > 1
       ) {
@@ -843,6 +877,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
         steps: shotSteps,
         cfg: shotCfg,
         sparseAttention: shotSparse,
+        stepCache: shotStepCache,
       });
     });
   }
@@ -862,6 +897,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
     projectSteps === undefined ||
     projectCfg === undefined ||
     projectSparse === undefined ||
+    projectStepCache === undefined ||
     typeof parsed.name !== "string" ||
     typeof parsed.description !== "string" ||
     typeof parsed.styleBase !== "string" ||
@@ -891,6 +927,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
       steps: projectSteps,
       cfg: projectCfg,
       sparseAttention: projectSparse,
+      stepCache: projectStepCache,
       shots,
     },
     errors: [],
@@ -979,6 +1016,7 @@ export function buildShotList(projectId: string): { document: ShotListDocument; 
     steps: project.steps,
     cfg: project.cfg,
     sparseAttention: project.sparseAttention,
+    stepCache: project.stepCache,
     shots: shots.map((shot) => {
       const images: ShotListImage[] = [
         { file: place(shot.startImagePath, shot.position, "start"), role: "start" },
@@ -1006,6 +1044,7 @@ export function buildShotList(projectId: string): { document: ShotListDocument; 
         steps: shot.steps,
         cfg: shot.cfg,
         sparseAttention: shot.sparseAttention,
+        stepCache: shot.stepCache,
       };
     }),
   };
@@ -1088,6 +1127,7 @@ export function renderSettingsOf(projectId: string): ShotRenderSettings {
     steps: document.steps,
     cfg: document.cfg,
     sparseAttention: document.sparseAttention,
+    stepCache: document.stepCache,
     shots: document.shots.map((shot) => {
       const start = shot.images.find((image) => image.role === "start");
       const end = shot.images.find((image) => image.role === "end");
@@ -1112,6 +1152,7 @@ export function renderSettingsOf(projectId: string): ShotRenderSettings {
         steps: shot.steps,
         cfg: shot.cfg,
         sparseAttention: shot.sparseAttention,
+        stepCache: shot.stepCache,
       };
     }),
   };
@@ -1156,6 +1197,7 @@ export function importShotList(bundle: ShotListBundle): ShotListImport {
       steps: doc.steps,
       cfg: doc.cfg,
       sparseAttention: doc.sparseAttention,
+      stepCache: doc.stepCache,
       outputFps: doc.output.fps,
       outputWidth: doc.output.width,
       outputHeight: doc.output.height,
@@ -1190,6 +1232,7 @@ export function importShotList(bundle: ShotListBundle): ShotListImport {
         steps: shot.steps,
         cfg: shot.cfg,
         sparseAttention: shot.sparseAttention,
+        stepCache: shot.stepCache,
       });
       updateShot(created.id, {
         enabled: shot.enabled,

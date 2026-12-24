@@ -42,7 +42,7 @@ export async function POST(
     typeof body.acknowledgeModel === "string" ? body.acknowledgeModel : undefined;
   const confirmApproved = body.confirmApproved === true;
   const gate = comfyGateBeforeHunt(params.shotId, confirmApproved);
-  const block = await guardComfyWorkflows(gate.workflows, gate.loras, gate.spark);
+  const block = await guardComfyWorkflows(gate.workflows, gate.loras, gate.spark, gate.forecast);
   if (block) return NextResponse.json({ ok: false, ...block }, { status: block.status });
   const result = huntShot(params.shotId, body.count, { acknowledgeModel, confirmApproved });
   if (!result.ok) return NextResponse.json(result, { status: result.status });

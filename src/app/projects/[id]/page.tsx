@@ -81,6 +81,7 @@ import {
   SeamMode,
   Shot,
   SparseAttentionMode,
+  StepCacheMode,
   chainFramePhrase,
   chainTrimChoiceLabel,
   effectivePrompt,
@@ -288,6 +289,7 @@ export default function ProjectStudioPage() {
   const [shotLowMemory, setShotLowMemory] = useState("");
   const [shotGeneratedAudio, setShotGeneratedAudio] = useState("");
   const [shotSparse, setShotSparse] = useState("");
+  const [shotStepCache, setShotStepCache] = useState("");
   const [chainNew, setChainNew] = useState(false);
   const [chainBackNew, setChainBackNew] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
@@ -633,6 +635,7 @@ export default function ProjectStudioPage() {
       if (shotLowMemory) form.set("comfyLowMemory", shotLowMemory);
       if (shotGeneratedAudio) form.set("generatedAudio", shotGeneratedAudio === "1" ? "true" : "false");
       if (shotSparse === "off" || shotSparse === "spark") form.set("sparseAttention", shotSparse);
+      if (shotStepCache === "off" || shotStepCache === "forecast") form.set("stepCache", shotStepCache);
       if (chainNew) {
         form.set("chainFromPrevious", "1");
         form.set("chainFrameBack", String(chainBackNew));
@@ -647,6 +650,7 @@ export default function ProjectStudioPage() {
       setShotLowMemory("");
       setShotGeneratedAudio("");
       setShotSparse("");
+      setShotStepCache("");
       setChainNew(false);
       setChainBackNew(0);
       await load();
@@ -913,6 +917,7 @@ export default function ProjectStudioPage() {
     steps?: number | null;
     cfg?: number | null;
     sparseAttention?: SparseAttentionMode | null;
+    stepCache?: StepCacheMode | null;
   }) {
     const res = await fetch(`/api/projects/${projectId}`, {
       method: "PATCH",
@@ -950,6 +955,7 @@ export default function ProjectStudioPage() {
       steps?: number | null;
       cfg?: number | null;
       sparseAttention?: SparseAttentionMode | null;
+      stepCache?: StepCacheMode | null;
     }
   ) {
     const res = await fetch(`/api/projects/${projectId}/shots/${shotId}`, {
@@ -1673,6 +1679,11 @@ export default function ProjectStudioPage() {
               inheritLabel=""
               onChange={(sparseAttention) => void saveProjectPatch({ sparseAttention: sparseAttention ?? "off" })}
             />
+            <StepCacheField
+              value={project.stepCache === "forecast" ? "forecast" : "off"}
+              inheritLabel=""
+              onChange={(stepCache) => void saveProjectPatch({ stepCache: stepCache ?? "off" })}
+            />
           </div>
           {projectChoice.workflow === "wan-flf" && (
             <p className="mt-2 text-xs leading-relaxed text-sky-50/90">
@@ -1951,6 +1962,11 @@ export default function ProjectStudioPage() {
                 value={shotSparse === "spark" || shotSparse === "off" ? shotSparse : null}
                 inheritLabel={`Project default (${project.sparseAttention === "spark" ? "spark" : "off"})`}
                 onChange={(value) => setShotSparse(value ?? "")}
+              />
+              <StepCacheField
+                value={shotStepCache === "forecast" || shotStepCache === "off" ? shotStepCache : null}
+                inheritLabel={`Project default (${project.stepCache === "forecast" ? "forecast" : "off"})`}
+                onChange={(value) => setShotStepCache(value ?? "")}
               />
             </div>
           )}
@@ -2506,6 +2522,7 @@ export default function ProjectStudioPage() {
                         projectDefault={resolveComfyChoice({ settings, project, shot: null })}
                         projectAudio={project.generatedAudio ?? null}
                         projectSparse={project.sparseAttention ?? null}
+                        projectStepCache={project.stepCache ?? null}
                         resolved={resolveComfyChoice({ settings, project, shot })}
                         onChange={(patch) => void saveShotPatch(shot.id, patch)}
                       />
@@ -3204,12 +3221,14 @@ function ShotWorkflowFields(props: {
   projectDefault: { workflow: ComfyGraphId; lowMemory: boolean; generatedAudio?: boolean };
   projectAudio: boolean | null;
   projectSparse: SparseAttentionMode | null;
+  projectStepCache: StepCacheMode | null;
   resolved: { workflow: ComfyGraphId; lowMemory: boolean };
   onChange: (patch: {
     comfyuiWorkflow?: ComfyGraphId | null;
     comfyLowMemory?: boolean | null;
     generatedAudio?: boolean | null;
     sparseAttention?: SparseAttentionMode | null;
+    stepCache?: StepCacheMode | null;
   }) => void;
 }) {
   const info = graphBlurb(props.resolved.workflow, props.cards);
@@ -3300,6 +3319,11 @@ function ShotWorkflowFields(props: {
           inheritLabel={`Project default (${props.projectSparse === "spark" ? "spark" : "off"})`}
           onChange={(sparseAttention) => props.onChange({ sparseAttention })}
         />
+        <StepCacheField
+          value={props.shot.stepCache ?? null}
+          inheritLabel={`Project default (${props.projectStepCache === "forecast" ? "forecast" : "off"})`}
+          onChange={(stepCache) => props.onChange({ stepCache })}
+        />
       </div>
     </div>
   );
@@ -3331,6 +3355,38 @@ function SparseAttentionField(props: {
       <span className="mt-1 block leading-relaxed">
         Off leaves the graph as it is. Spark needs ComfyUI v0.48.0 or newer. It trades a little quality for speed. SVD
         and a graph that already has BlockSparseAttention are left unchanged.
+      </span>
+    </label>
+  );
+}
+
+function StepCacheField(props: {
+  value: StepCacheMode | null;
+  /** Empty hides the inherit option and treats the control as off or forecast. */
+  inheritLabel: string;
+  onChange: (value: StepCacheMode | null) => void;
+}) {
+  const inherited = props.inheritLabel.length > 0;
+  return (
+    <label className="text-[11px] text-[var(--muted)]">
+      Step cache
+      <select
+        className="input mt-1"
+        value={inherited ? props.value ?? "" : props.value === "forecast" ? "forecast" : "off"}
+        onChange={(e) => {
+          const value = e.target.value;
+          if (value === "forecast" || value === "off") props.onChange(value);
+          else props.onChange(null);
+        }}
+      >
+        {inherited ? <option value="">{props.inheritLabel}</option> : null}
+        <option value="off">Off</option>
+        <option value="forecast">Forecast</option>
+      </select>
+      <span className="mt-1 block leading-relaxed">
+        Off leaves the graph as it is. Forecast needs ComfyUI v0.50.0 or newer. It skips diffusion steps after three
+        computed steps. Ultra-short 3–4 step graphs see little or no skipping. A graph that already has ForecastCache,
+        EasyCache, or LazyCache is left unchanged.
       </span>
     </label>
   );
