@@ -1004,6 +1004,45 @@ async function testSpark() {
   assert(posts === 2, `spark tools should call the API, posts=${posts}`);
 }
 
+async function testStepCache() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-mcp-forecast-"));
+  const still = path.join(dir, "still.png");
+  fs.writeFileSync(still, "png");
+  let posts = 0;
+  const mocked = mockFetch(async (call) => {
+    if (call.method === "POST" && call.path === "/api/projects") {
+      posts += 1;
+      const body = asRecord(call.json);
+      assert(body?.stepCache === "forecast", "project step cache");
+      return jsonResponse({ id: "proj-forecast", name: "Forecast", description: "", stepCache: "forecast" }, 201);
+    }
+    if (call.method === "POST" && call.path === "/api/projects/proj-forecast/shots") {
+      posts += 1;
+      assert(call.form?.get("stepCache") === "off", "shot step cache");
+      return jsonResponse({ id: "shot-forecast", projectId: "proj-forecast", stepCache: "off" }, 201);
+    }
+    return jsonResponse({ error: `unexpected ${call.method} ${call.path}` }, 500);
+  });
+  try {
+    await withTools(mocked.fetch, async (call) => {
+      const created = await call("create_project", { name: "Forecast", stepCache: "forecast" });
+      assert(!created.isError, created.text);
+      assert(created.json?.stepCache === "forecast", created.text);
+      const added = await call("add_shot", {
+        projectId: "proj-forecast",
+        prompt: "A lantern",
+        imagePath: still,
+        stepCache: "off",
+      });
+      assert(!added.isError, added.text);
+      assert(added.json?.stepCache === "off", added.text);
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert(posts === 2, `step cache tools should call the API, posts=${posts}`);
+}
+
 async function testUpscaleClip() {
   let body: Record<string, unknown> | null = null;
   const mocked = mockFetch((call) => {
@@ -1054,6 +1093,7 @@ async function main() {
   await testLoras();
   await testSampler();
   await testSpark();
+  await testStepCache();
   await testAddShot();
   await testAddShotRefusal();
   await testAddShots();

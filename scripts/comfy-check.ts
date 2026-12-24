@@ -1,6 +1,6 @@
 /**
  * Headless ComfyUI readiness check.
- * npm run comfy:check -- --url http://127.0.0.1:8188 [--workflow wan22-14b-flf2v] [--lora file.safetensors] [--sparse spark]
+ * npm run comfy:check -- --url http://127.0.0.1:8188 [--workflow wan22-14b-flf2v] [--lora file.safetensors] [--sparse spark] [--step-cache forecast]
  * Prints a pass/fail table. Exits non-zero when a checked graph would not run.
  * A Wan VAE pairing note is printed and does not change the exit code.
  * A required input the graph omits is printed. When Star Dust can send a value for it, the exit code does not change.
@@ -20,13 +20,14 @@ function fail(message: string): never {
 }
 
 const USAGE =
-  "Usage: npm run comfy:check -- --url http://127.0.0.1:8188 [--workflow wan22-14b-flf2v|upscale] [--lora file.safetensors] [--sparse spark] [--upscale-model file.safetensors] [--deflicker-off]";
+  "Usage: npm run comfy:check -- --url http://127.0.0.1:8188 [--workflow wan22-14b-flf2v|upscale] [--lora file.safetensors] [--sparse spark] [--step-cache off|forecast] [--upscale-model file.safetensors] [--deflicker-off]";
 
 function parseArgs(argv: string[]): {
   url: string;
   workflows: ComfyGraphId[];
   loras: LoraRef[];
   spark: boolean;
+  forecast: boolean;
   upscale: boolean;
   upscaleModel: string | null;
   deflicker: boolean;
@@ -38,6 +39,7 @@ function parseArgs(argv: string[]): {
   let deflicker = true;
   const loraNames: string[] = [];
   let spark = false;
+  let forecast = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--url") {
@@ -83,6 +85,15 @@ function parseArgs(argv: string[]): {
       index += 1;
       continue;
     }
+    if (arg === "--step-cache") {
+      const value = argv[index + 1];
+      if (value !== "off" && value !== "forecast") {
+        fail("--step-cache needs off or forecast. Off is the default and does not check the node.");
+      }
+      forecast = value === "forecast";
+      index += 1;
+      continue;
+    }
     if (arg === "--lora") {
       const value = argv[index + 1];
       if (!value || value.startsWith("--")) fail("--lora needs the file name ComfyUI lists.");
@@ -116,6 +127,7 @@ function parseArgs(argv: string[]): {
     workflows: workflow ? [workflow] : [...COMFY_WORKFLOW_ORDER],
     loras: parsedLoras.loras,
     spark,
+    forecast,
     upscale,
     upscaleModel,
     deflicker,
@@ -166,7 +178,13 @@ async function main() {
     if (readiness.blocksQueue) process.exit(1);
     return;
   }
-  const report = await checkComfyServer(args.workflows, { base: args.url, source: "cli" }, args.loras, args.spark);
+  const report = await checkComfyServer(
+    args.workflows,
+    { base: args.url, source: "cli" },
+    args.loras,
+    args.spark,
+    args.forecast
+  );
   console.log(formatComfyCheckTable(report));
   if (report.blocksQueue) process.exit(1);
 }

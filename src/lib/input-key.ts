@@ -8,6 +8,8 @@ import { effectiveSampler, samplerKeyToken } from "./sampler";
 import { planSampler } from "./sampler-run";
 import { effectiveSparseAttention } from "./sparse-attention";
 import { planSpark } from "./sparse-run";
+import { effectiveStepCache } from "./step-cache";
+import { planForecast } from "./step-cache-run";
 import { modelNameFor } from "./provider-info";
 import { resolveChainTrimStartFrames } from "./stitch";
 import { getProject, getSettings, listJobs, listShots, resolveDataPath } from "./storage";
@@ -44,6 +46,8 @@ export type ClipKeyParts = {
   sampler?: string;
   /** Set only when Spark is inserted into the graph. Absent keeps older keys stable. */
   sparse?: string;
+  /** Set only when ForecastCache is inserted into the graph. Absent keeps older keys stable. */
+  forecast?: string;
 };
 
 export function normalizeSeed(seed: number): number {
@@ -90,6 +94,7 @@ export function buildInputKey(parts: ClipKeyParts): string {
   if (parts.loras) canonical.loras = parts.loras;
   if (parts.sampler) canonical.sampler = parts.sampler;
   if (parts.sparse) canonical.sparse = parts.sparse;
+  if (parts.forecast) canonical.forecast = parts.forecast;
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -188,6 +193,16 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
         ? "spark"
         : ""
       : "";
+  const forecastToken =
+    project && isProviderId(provider)
+      ? planForecast(
+          provider,
+          comfy?.workflow ?? null,
+          effectiveStepCache(project, shot)
+        ).applied
+        ? "forecast"
+        : ""
+      : "";
   return {
     image: sourceToken(shot, upstreamKey),
     endImage: fileToken(shot.endImagePath),
@@ -204,6 +219,7 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
     ...(loraToken ? { loras: loraToken } : {}),
     ...(samplerToken ? { sampler: samplerToken } : {}),
     ...(sparseToken ? { sparse: sparseToken } : {}),
+    ...(forecastToken ? { forecast: forecastToken } : {}),
   };
 }
 

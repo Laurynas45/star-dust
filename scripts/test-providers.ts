@@ -3433,6 +3433,373 @@ async function checkSpark() {
   });
 }
 
+async function checkStepCache() {
+  const cache = await import("../src/lib/step-cache");
+  const cacheRun = await import("../src/lib/step-cache-run");
+  const sparse = await import("../src/lib/sparse-attention");
+  const readiness = await import("../src/lib/comfy-readiness");
+  const graphRun = await import("../src/lib/comfy-readiness-run");
+  const loraGraph = await import("../src/lib/lora-graph");
+  const keys = await import("../src/lib/input-key");
+  const storage = await import("../src/lib/storage");
+  const shotlist = await import("../src/lib/shotlist");
+  const renderLib = await import("../src/lib/render");
+  const comfy = await import("../src/lib/providers/comfyui");
+
+  type Node = { class_type?: string; inputs?: Record<string, unknown>; _meta?: { title?: string } };
+  const load = (name: string) =>
+    JSON.parse(fs.readFileSync(path.join(process.cwd(), "workflows", name), "utf8")) as Record<string, Node>;
+  const files = {
+    svd: "comfyui-svd-i2v.api.json",
+    wan: "comfyui-wan22-ti2v-5b.api.json",
+    "wan-flf": "comfyui-wan22-14b-flf2v.api.json",
+    ltx: "comfyui-ltx23-i2v.api.json",
+    ltx25: "comfyui-ltx25-i2v.api.json",
+    "minimax-h3": "comfyui-minimax-h3-i2v.api.json",
+  } as const;
+  const forecastNodes = (workflow: Record<string, Node>) =>
+    Object.values(workflow).filter((node) => node.class_type === "ForecastCache");
+  const link = (node: Node | undefined) => (Array.isArray(node?.inputs?.model) ? node.inputs.model : null);
+  const forecastId = (workflow: Record<string, Node>) =>
+    Object.keys(workflow).find((id) => workflow[id]?.class_type === "ForecastCache");
+
+  assert(cache.effectiveStepCache({ stepCache: null }, { stepCache: null }) === "off", "unset is off");
+  assert(cache.effectiveStepCache({ stepCache: "forecast" }, { stepCache: null }) === "forecast", "a shot inherits forecast");
+  assert(cache.effectiveStepCache({ stepCache: "forecast" }, { stepCache: "off" }) === "off", "a shot can turn forecast off");
+  assert(cache.effectiveStepCache({ stepCache: null }, { stepCache: "forecast" }) === "forecast", "a shot can turn forecast on");
+  const badCache = cache.parseStepCacheValue("easycache");
+  assert(!badCache.ok && /off", "forecast"/.test(badCache.ok ? "" : badCache.error), "easycache is not a setting");
+
+  for (const id of ["svd", "wan", "wan-flf", "ltx", "ltx25", "minimax-h3"] as const) {
+    const graph = load(files[id]);
+    const off = cache.applyStepCacheMode(graph, "off", { kind: "shipped", workflowId: id });
+    assert(off.workflow === graph && off.applied === false && off.notes.length === 0, `${id} off is the same object`);
+    assert(JSON.stringify(off.workflow) === JSON.stringify(graph), `${id} off stays byte-for-byte`);
+  }
+
+  const wan = cache.applyStepCacheMode(load(files.wan), "forecast", { kind: "shipped", workflowId: "wan" });
+  assert(wan.applied && wan.notes.length === 0, "Wan 2.2 TI2V-5B gets forecast");
+  assert(forecastNodes(wan.workflow).length === 1, "Wan 5B inserts one node");
+  const wanForecast = forecastNodes(wan.workflow)[0];
+  assert(link(wanForecast)?.[0] === "1" && link(wanForecast)?.[1] === 0, "Wan 5B forecast reads the loader");
+  assert(link(wan.workflow["4"])?.[0] !== "1", "Wan 5B sampling no longer reads the loader");
+  assert(wan.workflow["4"] && link(wan.workflow["4"])?.[0] === forecastId(wan.workflow), "Wan 5B sampling reads forecast");
+  assert(wanForecast?.inputs?.reuse_threshold === 0.2, "reuse_threshold stays 0.2");
+  assert(wanForecast?.inputs?.start_percent === 0.15 && wanForecast?.inputs?.end_percent === 0.9, "the sigma window stays 0.15 to 0.9");
+  assert(wanForecast?.inputs?.max_skip === 2, "max_skip stays 2");
+
+  const wanLora = loraGraph.injectModelLoras(load(files.wan), [{ name: "style.safetensors", strength: 0.5 }]);
+  const wanSpark = sparse.applySparseMode(wanLora, "spark", { kind: "shipped", workflowId: "wan" });
+  const wanAfter = cache.applyStepCacheMode(wanSpark.workflow, "forecast", { kind: "shipped", workflowId: "wan" });
+  const wanAfterNode = forecastNodes(wanAfter.workflow)[0];
+  const wanSparkId = link(wanAfterNode)?.[0];
+  assert(wanSparkId && wanAfter.workflow[String(wanSparkId)]?.class_type === "BlockSparseAttention", "forecast sits after Spark");
+  const wanLoraId = link(wanAfter.workflow[String(wanSparkId)])?.[0];
+  assert(wanLoraId && wanAfter.workflow[String(wanLoraId)]?.class_type === "LoraLoaderModelOnly", "Spark still sits after the LoRA");
+  assert(link(wanAfter.workflow[String(wanLoraId)])?.[0] === "1", "the LoRA still reads the loader");
+  assert(link(wanAfter.workflow["4"])?.[0] === forecastId(wanAfter.workflow), "sampling reads forecast after LoRA and Spark");
+
+  const flf = cache.applyStepCacheMode(load(files["wan-flf"]), "forecast", { kind: "shipped", workflowId: "wan-flf" });
+  assert(forecastNodes(flf.workflow).length === 2, "Wan 14B inserts forecast on both stages");
+  const flfIds = Object.entries(flf.workflow)
+    .filter(([, node]) => node.class_type === "ForecastCache")
+    .map(([id]) => id);
+  assert(link(flf.workflow["5"])?.[0] !== "1" && flfIds.includes(String(link(flf.workflow["5"])?.[0])), "high-noise sampling reads forecast");
+  assert(link(flf.workflow["6"])?.[0] !== "2" && flfIds.includes(String(link(flf.workflow["6"])?.[0])), "low-noise sampling reads forecast");
+  assert(link(flf.workflow[String(link(flf.workflow["5"])?.[0])])?.[0] === "1", "high-noise forecast reads the high-noise loader");
+  assert(link(flf.workflow[String(link(flf.workflow["6"])?.[0])])?.[0] === "2", "low-noise forecast reads the low-noise loader");
+
+  const ltx = cache.applyStepCacheMode(load(files.ltx), "forecast", { kind: "shipped", workflowId: "ltx" });
+  assert(ltx.applied && forecastNodes(ltx.workflow).length === 1, "LTX-2.3 gets one forecast node");
+  assert(link(ltx.workflow["13"])?.[0] !== "1", "LTX-2.3 sampling reads forecast, not the checkpoint");
+
+  const ltx25 = cache.applyStepCacheMode(load(files.ltx25), "forecast", { kind: "shipped", workflowId: "ltx25" });
+  assert(forecastNodes(ltx25.workflow).length === 1, "LTX-2.5 uses one forecast node for both stages");
+  const ltx25Id = forecastId(ltx25.workflow);
+  assert(link(ltx25.workflow["15"])?.[0] === ltx25Id && link(ltx25.workflow["27"])?.[0] === ltx25Id, "both LTX-2.5 guiders read forecast");
+
+  const h3 = cache.applyStepCacheMode(load(files["minimax-h3"]), "forecast", { kind: "shipped", workflowId: "minimax-h3" });
+  assert(forecastNodes(h3.workflow).length === 1, "MiniMax H3 gets one forecast node");
+  const h3Id = forecastId(h3.workflow);
+  assert(link(h3.workflow["8"])?.[0] === h3Id && link(h3.workflow["9"])?.[0] === h3Id, "the H3 scheduler and guider read forecast");
+
+  const svd = cache.applyStepCacheMode(load(files.svd), "forecast", { kind: "shipped", workflowId: "svd" });
+  assert(svd.applied && forecastNodes(svd.workflow).length === 1, "SVD gets forecast");
+  assert(link(svd.workflow["4"])?.[0] === forecastId(svd.workflow), "SVD guidance reads forecast");
+  assert(link(forecastNodes(svd.workflow)[0])?.[0] === "1", "SVD forecast reads the image-only checkpoint");
+
+  const custom: Record<string, Node> = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "x.safetensors" } },
+    "9": { class_type: "KSampler", inputs: { model: ["1", 0], steps: 20, cfg: 5 } },
+  };
+  const mapped = cache.applyStepCacheMode(custom, "forecast", { kind: "custom", anchors: [{ node: "1" }] });
+  assert(mapped.applied && link(mapped.workflow["9"])?.[0] !== "1", "a mapped custom graph inserts forecast");
+  const unmapped = cache.applyStepCacheMode(custom, "forecast", { kind: "custom", anchors: [] });
+  assert(unmapped.workflow === custom && /does not name a diffusion model/.test(unmapped.notes.join(" ")), "an unmapped custom graph is unchanged");
+
+  const already: Record<string, Node> = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "x.safetensors" } },
+    "2": { class_type: "EasyCache", inputs: { model: ["1", 0] } },
+    "9": { class_type: "KSampler", inputs: { model: ["2", 0], steps: 20, cfg: 5 } },
+  };
+  const skipped = cache.applyStepCacheMode(already, "forecast", { kind: "custom", anchors: [{ node: "1" }] });
+  assert(skipped.workflow === already && forecastNodes(skipped.workflow).length === 0, "an existing EasyCache node is left alone");
+  assert(/already has a ForecastCache, EasyCache, or LazyCache/.test(skipped.notes.join(" ")), skipped.notes.join(" "));
+  const lazy: Record<string, Node> = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "x.safetensors" } },
+    "2": { class_type: "LazyCache", inputs: { model: ["1", 0] } },
+    "9": { class_type: "KSampler", inputs: { model: ["2", 0] } },
+  };
+  const lazySkip = cache.applyStepCacheMode(lazy, "forecast", { kind: "custom", anchors: [{ node: "1" }] });
+  assert(lazySkip.workflow === lazy && /already has a ForecastCache, EasyCache, or LazyCache/.test(lazySkip.notes.join(" ")), "LazyCache is left alone");
+  const baked: Record<string, Node> = {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "x.safetensors" } },
+    "2": { class_type: "ForecastCache", inputs: { model: ["1", 0], reuse_threshold: 0.2, start_percent: 0.15, end_percent: 0.9, max_skip: 2 } },
+    "9": { class_type: "KSampler", inputs: { model: ["2", 0] } },
+  };
+  const bakedSkip = cache.applyStepCacheMode(baked, "forecast", { kind: "custom", anchors: [{ node: "1" }] });
+  assert(bakedSkip.workflow === baked && forecastNodes(bakedSkip.workflow).length === 1, "an existing ForecastCache node is left alone");
+
+  const fastpan = JSON.parse(fs.readFileSync(path.join(process.cwd(), "examples/workflows/fastpan2-i2v.api.json"), "utf8")) as Record<string, Node>;
+  const fast = cache.applyStepCacheMode(fastpan, "forecast", { kind: "custom", anchors: [{ node: "1", output: 0 }] });
+  assert(fast.applied && forecastNodes(fast.workflow).length === 1, "FastPAN2 still gets forecast after its own sparse node");
+  assert(link(forecastNodes(fast.workflow)[0])?.[0] === "2", "FastPAN2 forecast reads the existing BlockSparseAttention");
+  assert(link(fast.workflow["17"])?.[0] === forecastId(fast.workflow), "FastPAN2 sampling reads forecast");
+
+  const unread = cacheRun.planForecast("comfyui", "custom:missing-forecast-graph", "forecast");
+  assert(!unread.applied && /could not be read/.test(unread.notes.join(" ")), unread.notes.join(" ") || "missing custom graph");
+
+  const shippedInfo = JSON.parse(fs.readFileSync(path.join(process.cwd(), "fixtures/comfyui/object-info-shipped.json"), "utf8"));
+  const missingForecast = readiness.checkForecastCache(shippedInfo);
+  assert(missingForecast && /v0\.50\.0/.test(missingForecast.nextStep) && /ForecastCache/.test(missingForecast.nextStep), missingForecast?.nextStep || "missing forecast check");
+  const forecastInfo = {
+    ...shippedInfo,
+    ForecastCache: {
+      input: {
+        required: {
+          model: ["MODEL", {}],
+          reuse_threshold: ["FLOAT", { default: 0.2 }],
+          start_percent: ["FLOAT", { default: 0.15 }],
+          end_percent: ["FLOAT", { default: 0.9 }],
+          max_skip: ["INT", { default: 2 }],
+        },
+      },
+      output: ["MODEL"],
+      name: "ForecastCache",
+    },
+  };
+  assert(readiness.checkForecastCache(forecastInfo) === null, "ForecastCache in object_info passes");
+  const flagged = cacheRun.applyForecastCheck(graphRun.assessWorkflows(["svd", "wan"], shippedInfo), shippedInfo);
+  const svdRow = flagged.find((row) => row.id === "svd");
+  assert(svdRow && svdRow.ok === false && svdRow.missingNodes.some((issue) => /v0\.50\.0/.test(issue.nextStep)), "SVD fails when ForecastCache is missing");
+  const wanRow = flagged.find((row) => row.id === "wan");
+  assert(wanRow && wanRow.ok === false && wanRow.missingNodes.some((issue) => /v0\.50\.0/.test(issue.nextStep)), "Wan fails when ForecastCache is missing");
+  const cleared = cacheRun.applyForecastCheck(graphRun.assessWorkflows(["svd", "wan", "ltx", "ltx25", "minimax-h3", "wan-flf"], forecastInfo), forecastInfo);
+  assert(cleared.every((row) => row.ok), `ForecastCache should pass supported graphs\n${cleared.map((row) => row.title + row.missingNodes.map((issue) => issue.nextStep).join(";")).join("\n")}`);
+
+  const settingsBefore = storage.getSettings();
+  storage.saveSettings({ provider: "comfyui", comfyuiWorkflow: "svd" });
+  const project = storage.createProject("Forecast");
+  const still = storage.saveUpload(project.id, "forecast.png", solidPng(dataDir, "forecast.png", "teal"));
+  storage.updateProject(project.id, { stepCache: "forecast", comfyuiWorkflow: "svd" });
+  const svdShot = storage.createShot({
+    projectId: project.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: still,
+    comfyuiWorkflow: "svd",
+  });
+  const svdKey = keys.desiredClipKey(svdShot);
+  storage.updateProject(project.id, { stepCache: null });
+  assert(keys.desiredClipKey(storage.getShot(svdShot.id)!) !== svdKey, "applied forecast on SVD changes the content key");
+  storage.updateProject(project.id, { stepCache: "forecast", comfyuiWorkflow: "wan" });
+  storage.updateShot(svdShot.id, { comfyuiWorkflow: "wan" });
+  const wanKey = keys.desiredClipKey(storage.getShot(svdShot.id)!);
+  storage.updateProject(project.id, { stepCache: "off" });
+  assert(keys.desiredClipKey(storage.getShot(svdShot.id)!) !== wanKey, "turning forecast off changes the content key");
+  storage.updateProject(project.id, { stepCache: "forecast" });
+  const forecastRender = renderLib.renderShot(svdShot.id);
+  assert(forecastRender.ok, `forecast render failed: ${forecastRender.ok ? "" : forecastRender.error}`);
+  const mockShot = storage.createShot({
+    projectId: project.id,
+    prompt: "A second lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: still,
+  });
+  storage.saveSettings({ provider: "mock", comfyuiWorkflow: "wan" });
+  const mockRender = renderLib.renderShot(mockShot.id);
+  assert(mockRender.ok && /Mock does not use it/.test(mockRender.ok ? mockRender.jobs[0]?.providerNote ?? "" : ""), mockRender.ok ? mockRender.jobs[0]?.providerNote : mockRender.error);
+
+  storage.updateProject(project.id, { stepCache: "forecast" });
+  storage.updateShot(svdShot.id, { stepCache: "off", comfyuiWorkflow: null });
+  const built = shotlist.buildShotList(project.id);
+  assert(built.document.stepCache === "forecast", "export writes project forecast");
+  assert(built.document.shots[0]?.stepCache === "off", "export writes the shot override");
+  const imported = shotlist.importShotList({ json: shotlist.shotListJson(built.document), files: built.files, source: "json" });
+  assert(imported.ok, `forecast import failed: ${imported.ok ? "" : imported.errors.join(" | ")}`);
+  if (!imported.ok) throw new Error("unreachable");
+  assert(storage.getProject(imported.project.id)?.stepCache === "forecast", "import keeps project forecast");
+  assert(storage.listShots(imported.project.id)[0]?.stepCache === "off", "import keeps the shot override");
+  const omitted = JSON.parse(shotlist.shotListJson(built.document)) as { stepCache?: string; shots: { stepCache?: string }[] };
+  delete omitted.stepCache;
+  delete omitted.shots[0]?.stepCache;
+  const omittedImport = shotlist.importShotList({ json: JSON.stringify(omitted), files: built.files, source: "json" });
+  assert(omittedImport.ok, `omitted forecast import failed: ${omittedImport.ok ? "" : omittedImport.errors.join(" | ")}`);
+  if (!omittedImport.ok) throw new Error("unreachable");
+  assert(omittedImport.project.stepCache == null, "an omitted project setting stays unset");
+  assert(storage.listShots(omittedImport.project.id)[0]?.stepCache == null, "an omitted shot setting stays unset");
+  const badDoc = JSON.parse(shotlist.shotListJson(built.document)) as { stepCache: string };
+  badDoc.stepCache = "easycache";
+  const badImport = shotlist.importShotList({ json: JSON.stringify(badDoc), files: built.files, source: "json" });
+  assert(!badImport.ok && badImport.errors.some((error) => /stepCache/.test(error)), badImport.ok ? "" : badImport.errors.join(" | "));
+
+  const ready = await new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(shippedInfo));
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("no port"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+  storage.saveSettings({ provider: "comfyui", comfyuiBaseUrl: ready.url, comfyuiWorkflow: "wan" });
+  storage.updateProject(project.id, { stepCache: "forecast", comfyuiWorkflow: "wan" });
+  storage.updateShot(svdShot.id, { stepCache: null, comfyuiWorkflow: "wan" });
+  const blocked = await comfy.guardComfyWorkflows(["wan"], [], false, true);
+  assert(blocked?.status === 400 && /v0\.50\.0/.test(blocked.error), blocked?.error || "forecast should block");
+  const svdBlocked = await comfy.guardComfyWorkflows(["svd"], [], false, true);
+  assert(svdBlocked?.status === 400 && /ForecastCache/.test(svdBlocked.error), svdBlocked?.error || "SVD forecast should block");
+  await ready.close();
+
+  const passReady = await new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(forecastInfo));
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("no port"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+  storage.saveSettings({ provider: "comfyui", comfyuiBaseUrl: passReady.url, comfyuiWorkflow: "wan" });
+  const allowed = await comfy.guardComfyWorkflows(["wan", "svd"], [], false, true);
+  assert(allowed === null, `forecast should pass when ForecastCache is listed: ${allowed?.error}`);
+
+  const runCli = (args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn("npx", ["tsx", "scripts/comfy-check.ts", ...args], {
+        cwd: process.cwd(),
+        env: { ...process.env, STAR_DUST_DATA: dataDir },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  await passReady.close();
+
+  const failServer = await new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(shippedInfo));
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("no port"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+  const forecastCli = await runCli(["--url", failServer.url, "--workflow", "wan", "--step-cache", "forecast"]);
+  const forecastOut = `${forecastCli.stdout}\n${forecastCli.stderr}`;
+  assert(forecastCli.status !== 0 && forecastOut.includes("ForecastCache") && /v0\.50\.0/.test(forecastOut), `comfy:check --step-cache forecast fails without the node\n${forecastOut}`);
+  const offCli = await runCli(["--url", failServer.url, "--workflow", "wan", "--step-cache", "off"]);
+  const offOut = `${offCli.stdout}\n${offCli.stderr}`;
+  assert(offCli.status === 0 && /Result: pass/.test(offOut), `comfy:check --step-cache off should not require ForecastCache\n${offOut}`);
+  await failServer.close();
+
+  const okServer = await new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/api/object_info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(forecastInfo));
+        return;
+      }
+      res.writeHead(404);
+      res.end("missing");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("no port"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+  const forecastOk = await runCli(["--url", okServer.url, "--workflow", "svd", "--step-cache", "forecast"]);
+  const forecastOkOut = `${forecastOk.stdout}\n${forecastOk.stderr}`;
+  assert(forecastOk.status === 0 && /Result: pass/.test(forecastOkOut), `comfy:check --step-cache forecast should pass when ForecastCache is listed\n${forecastOkOut}`);
+  await okServer.close();
+
+  storage.saveSettings({
+    provider: settingsBefore.provider,
+    comfyuiWorkflow: settingsBefore.comfyuiWorkflow,
+    comfyLowMemory: settingsBefore.comfyLowMemory,
+    comfyuiBaseUrl: settingsBefore.comfyuiBaseUrl,
+  });
+}
+
 async function checkLoras() {
   const loraLib = await import("../src/lib/loras");
   const graphLib = await import("../src/lib/lora-graph");
@@ -13773,6 +14140,7 @@ async function main() {
 
   storage.saveSettings({ provider: "mock", budgetCap: null, rates: { fal: {}, replicate: {} } });
   await checkSpark();
+  await checkStepCache();
   await checkLoras();
   await checkSampler();
   await checkComfyProgress();

@@ -76,6 +76,13 @@ export interface LoraRef {
  */
 export type SparseAttentionMode = "off" | "spark";
 
+/**
+ * ComfyUI Forecast Cache.
+ * off leaves the graph as it is. forecast inserts the core ForecastCache node.
+ * Null on a project means off. Null on a shot means inherit the project.
+ */
+export type StepCacheMode = "off" | "forecast";
+
 export type JobStatus =
   | "queued"
   | "running"
@@ -161,6 +168,12 @@ export interface Project {
    * SVD is skipped. A graph that already has BlockSparseAttention is skipped.
    */
   sparseAttention: SparseAttentionMode | null;
+  /**
+   * Step cache for shots that do not set their own.
+   * Null and off leave the graph as it is. forecast inserts ForecastCache.
+   * SVD is included. A graph that already has ForecastCache, EasyCache, or LazyCache is skipped.
+   */
+  stepCache: StepCacheMode | null;
   /**
    * EBU R128 on the final file. Null means on only when a clip has audio.
    * Off when every clip is silent, even if this is true.
@@ -263,6 +276,11 @@ export interface Shot {
    * spark inserts Model Sparse Attention even when the project is off.
    */
   sparseAttention: SparseAttentionMode | null;
+  /**
+   * Null uses the project setting. off leaves this shot's graph as it is.
+   * forecast inserts ForecastCache even when the project is off.
+   */
+  stepCache: StepCacheMode | null;
   /** When true, the next take starts from a frame near the end of the previous shot. */
   chainFromPrevious: boolean;
   /**

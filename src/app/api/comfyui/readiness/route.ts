@@ -3,7 +3,7 @@ import { toPublicCheck } from "@/lib/comfy-readiness";
 import { resolveComfyChoice } from "@/lib/comfy-choice";
 import { compareGraphIds } from "@/lib/provider-info";
 import { checkComfyServer } from "@/lib/providers/comfyui";
-import { lorasForProjectCheck, sparkForProjectCheck } from "@/lib/render";
+import { forecastForProjectCheck, lorasForProjectCheck, sparkForProjectCheck } from "@/lib/render";
 import { getProject, getSettings, listShots } from "@/lib/storage";
 import { ComfyGraphId, isComfyGraphId } from "@/lib/types";
 
@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
   const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : "";
   const loras = projectId ? lorasForProjectCheck(projectId) : [];
   const spark = projectId ? sparkForProjectCheck(projectId) : false;
-  const report = toPublicCheck(await checkComfyServer(ids, undefined, loras, spark));
+  const forecast = projectId ? forecastForProjectCheck(projectId) : false;
+  const report = toPublicCheck(await checkComfyServer(ids, undefined, loras, spark, forecast));
   return NextResponse.json(report);
 }

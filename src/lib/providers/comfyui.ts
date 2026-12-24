@@ -56,6 +56,8 @@ import {
 import { injectModelLoras } from "../lora-graph";
 import { applySparseMode, effectiveSparseAttention } from "../sparse-attention";
 import { applySparkCheck, workflowWouldApplySpark } from "../sparse-run";
+import { applyStepCacheMode, effectiveStepCache } from "../step-cache";
+import { applyForecastCheck, workflowWouldApplyForecast } from "../step-cache-run";
 import { effectiveLoras, shouldInjectLoras } from "../loras";
 import { applyCustomSampler, applyShippedSampler, effectiveSampler } from "../sampler";
 import { assessWorkflows, prepareGraphChecks, serverCheck } from "../comfy-readiness-run";
@@ -791,7 +793,9 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
 
   const sparkOn =
     sparseForJob(job) === "spark" && workflowWouldApplySpark(plan.workflow);
-  const readiness = await checkComfyServer([plan.workflow], { base, source }, [], sparkOn);
+  const forecastOn =
+    stepCacheForJob(job) === "forecast" && workflowWouldApplyForecast(plan.workflow);
+  const readiness = await checkComfyServer([plan.workflow], { base, source }, [], sparkOn, forecastOn);
   const customLoadsLoras = customGraph != null && customGraph.map.model.length > 0;
   const requestedLoras = shouldInjectLoras(plan.workflow) || customLoadsLoras ? lorasForJob(job) : [];
   // Stand-in servers used in tests do not expose /api/object_info. A real ComfyUI does.
@@ -947,6 +951,11 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
     isCustomGraphId(plan.workflow)
       ? applySparseMode(workflow, sparseForJob(job), { kind: "custom", anchors: customGraph?.map.model ?? [] })
       : applySparseMode(workflow, sparseForJob(job), { kind: "shipped", workflowId: plan.workflow })
+  ).workflow;
+  workflow = (
+    isCustomGraphId(plan.workflow)
+      ? applyStepCacheMode(workflow, stepCacheForJob(job), { kind: "custom", anchors: customGraph?.map.model ?? [] })
+      : applyStepCacheMode(workflow, stepCacheForJob(job), { kind: "shipped", workflowId: plan.workflow })
   ).workflow;
   workflow = applySampler(workflow, plan.workflow, samplerForJob(job), customGraph);
 
@@ -1490,11 +1499,20 @@ function sparseForJob(job: { projectId: string; shotId?: string }): "off" | "spa
   return effectiveSparseAttention(project, shot);
 }
 
+function stepCacheForJob(job: { projectId: string; shotId?: string }): "off" | "forecast" {
+  if (!job.shotId) return "off";
+  const shot = getShot(job.shotId);
+  const project = getProject(job.projectId);
+  if (!shot || !project) return "off";
+  return effectiveStepCache(project, shot);
+}
+
 export async function checkComfyServer(
   ids: readonly ComfyGraphId[],
   override?: { base: string; source: ComfyCheckSource },
   loras: readonly LoraRef[] = [],
-  spark = false
+  spark = false,
+  forecast = false
 ): Promise<ReturnType<typeof serverCheck>> {
   const resolved = override
     ? { base: override.base.replace(/\/+$/, ""), source: override.source }
@@ -1532,7 +1550,11 @@ export async function checkComfyServer(
     timedOut: false,
     httpStatus: null,
     detail: "",
-    workflows: spark ? applySparkCheck(assessed, fetched.objectInfo) : assessed,
+    workflows: forecast
+      ? applyForecastCheck(spark ? applySparkCheck(assessed, fetched.objectInfo) : assessed, fetched.objectInfo)
+      : spark
+        ? applySparkCheck(assessed, fetched.objectInfo)
+        : assessed,
     ...(loraCheck
       ? { loraNames: loras.map((lora) => lora.name), loraIssues: loraCheck.missing }
       : {}),
@@ -1545,10 +1567,11 @@ export async function checkComfyServer(
 export async function guardComfyWorkflows(
   ids: readonly ComfyGraphId[],
   loras: readonly LoraRef[] = [],
-  spark = false
+  spark = false,
+  forecast = false
 ): Promise<{ status: number; error: string } | null> {
-  if (ids.length === 0 && loras.length === 0 && !spark) return null;
-  const report = toPublicCheck(await checkComfyServer(ids, undefined, loras, spark));
+  if (ids.length === 0 && loras.length === 0 && !spark && !forecast) return null;
+  const report = toPublicCheck(await checkComfyServer(ids, undefined, loras, spark, forecast));
   if (!report.blocksQueue) return null;
   return { status: 400, error: formatQueueRefusal(report) };
 }

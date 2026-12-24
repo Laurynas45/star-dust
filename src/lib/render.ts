@@ -10,6 +10,8 @@ import { effectiveSampler } from "./sampler";
 import { planSampler } from "./sampler-run";
 import { effectiveSparseAttention } from "./sparse-attention";
 import { planSpark, workflowWouldApplySpark } from "./sparse-run";
+import { effectiveStepCache } from "./step-cache";
+import { planForecast, workflowWouldApplyForecast } from "./step-cache-run";
 import {
   CLOUD_RISK_NOTE,
   LOW_MEMORY_MARK,
@@ -230,6 +232,8 @@ export type ComfyQueueGate = {
   loras: LoraRef[];
   /** True when a queued shot would insert Spark, so the server must list spark-attn. */
   spark: boolean;
+  /** True when a queued shot would insert ForecastCache, so the server must list that node. */
+  forecast: boolean;
 };
 
 function gateOf(shots: Shot[]): ComfyQueueGate {
@@ -238,12 +242,16 @@ function gateOf(shots: Shot[]): ComfyQueueGate {
   const loras: LoraRef[] = [];
   const seenLoras = new Set<string>();
   let spark = false;
+  let forecast = false;
   for (const shot of shots) {
     const project = getProject(shot.projectId);
     const id = resolveComfyChoice({ settings, project, shot }).workflow;
     if (!ids.includes(id)) ids.push(id);
     if (project && effectiveSparseAttention(project, shot) === "spark" && workflowWouldApplySpark(id)) {
       spark = true;
+    }
+    if (project && effectiveStepCache(project, shot) === "forecast" && workflowWouldApplyForecast(id)) {
+      forecast = true;
     }
     if (!project || !workflowLoadsLoras(id)) continue;
     for (const lora of effectiveLoras(project, shot)) {
@@ -252,7 +260,7 @@ function gateOf(shots: Shot[]): ComfyQueueGate {
       loras.push(lora);
     }
   }
-  return { workflows: ids, loras, spark };
+  return { workflows: ids, loras, spark, forecast };
 }
 
 /** LoRA files a project page should check. Empty when none of the graphs would load them. */
@@ -282,8 +290,21 @@ export function sparkForProjectCheck(projectId: string): boolean {
   return gateOf(shots).spark;
 }
 
+/** True when a project page should require ForecastCache on the server. */
+export function forecastForProjectCheck(projectId: string): boolean {
+  const project = getProject(projectId);
+  if (!project) return false;
+  const settings = getSettings();
+  const shots = listShots(projectId);
+  if (shots.length === 0) {
+    const id = resolveComfyChoice({ settings, project }).workflow;
+    return effectiveStepCache(project, null) === "forecast" && workflowWouldApplyForecast(id);
+  }
+  return gateOf(shots).forecast;
+}
+
 function emptyGate(): ComfyQueueGate {
-  return { workflows: [], loras: [], spark: false };
+  return { workflows: [], loras: [], spark: false, forecast: false };
 }
 
 /** Workflows a ComfyUI Render all would queue. Mock and a fully reused list return none. */
@@ -382,7 +403,7 @@ export function comfyGateBeforeRetry(job: Job): ComfyQueueGate {
   const named = comfyWorkflowFromModelName(job.modelName);
   const settings = getSettings();
   const shot = job.shotId ? getShot(job.shotId) : undefined;
-  if (!shot) return { workflows: [named ?? settings.comfyuiWorkflow], loras: [], spark: false };
+  if (!shot) return { workflows: [named ?? settings.comfyuiWorkflow], loras: [], spark: false, forecast: false };
   if (named) return gateOf([{ ...shot, comfyuiWorkflow: named }]);
   return gateOf([shot]);
 }
@@ -428,14 +449,26 @@ function sparkNoteFor(provider: ProviderId, shot: Shot | undefined, workflow: Co
   );
 }
 
+function forecastNoteFor(provider: ProviderId, shot: Shot | undefined, workflow: ComfyGraphId | null): string {
+  if (!shot) return "";
+  const project = getProject(shot.projectId);
+  if (!project) return "";
+  return planForecast(provider, provider === "comfyui" ? workflow : null, effectiveStepCache(project, shot)).notes.join(
+    " "
+  );
+}
+
 function withJobNotes(
   providerNote: string,
   samplerNote: string,
   loraNote: string,
   sparkNote: string,
+  forecastNote: string,
   chainNote: string
 ): string {
-  return [providerNote, samplerNote, loraNote, sparkNote, chainNote].filter((part) => part.length > 0).join(" ");
+  return [providerNote, samplerNote, loraNote, sparkNote, forecastNote, chainNote]
+    .filter((part) => part.length > 0)
+    .join(" ");
 }
 
 function modelForShot(shot: Shot, provider: ProviderId, settings: AppSettings): string {
@@ -467,11 +500,13 @@ function queueJob(
   const samplerNote = samplerNoteFor(provider, shot, workflow);
   const loraNote = loraNoteFor(provider, shot, workflow);
   const sparkNote = sparkNoteFor(provider, shot, workflow);
+  const forecastNote = forecastNoteFor(provider, shot, workflow);
   const providerNote = withJobNotes(
     described.providerNote,
     samplerNote,
     loraNote,
     sparkNote,
+    forecastNote,
     chain ? chainProviderNote(chain.awaitPreviousFrame, shot.chainFrameBack) : ""
   );
   return createJob({
@@ -1051,6 +1086,7 @@ export function retryFromJob(
       samplerNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       loraNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       sparkNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
+      forecastNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       chainPlan && chainPlan.ok ? chainProviderNote(chainPlan.awaitPreviousFrame, shotForChain?.chainFrameBack ?? 0) : ""
     ),
     modelName: described.modelName,

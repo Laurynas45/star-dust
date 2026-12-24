@@ -18,7 +18,7 @@ export async function POST(
   const acknowledgeModel =
     typeof body.acknowledgeModel === "string" ? body.acknowledgeModel : undefined;
   const gate = comfyGateBeforeRenderAll(params.id);
-  const block = await guardComfyWorkflows(gate.workflows, gate.loras, gate.spark);
+  const block = await guardComfyWorkflows(gate.workflows, gate.loras, gate.spark, gate.forecast);
   if (block) return NextResponse.json({ ok: false, ...block }, { status: block.status });
   const result = renderAll(params.id, { acknowledgeModel });
   if (!result.ok) return NextResponse.json(result, { status: result.status });
