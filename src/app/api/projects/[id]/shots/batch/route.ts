@@ -3,6 +3,7 @@ import { parseLoraList } from "@/lib/loras";
 import { parseCfgValue, parseStepsValue } from "@/lib/sampler";
 import { parseSparseForm } from "@/lib/sparse-attention";
 import { parseStepCacheForm } from "@/lib/step-cache";
+import { parseNegativePromptValue } from "@/lib/negative-prompt";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import {
   BATCH_IMAGE_FIELD,
@@ -54,6 +55,16 @@ function readFormSampler(
   return { ok: true, value: parsed.cfg };
 }
 
+function readFormNegative(
+  value: FormDataEntryValue | null
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (value == null || value === "") return { ok: true, value: null };
+  if (typeof value !== "string") return { ok: false, error: "negativePrompt must be a string or null." };
+  const parsed = parseNegativePromptValue(value, "negativePrompt");
+  if (!parsed.ok) return parsed;
+  return { ok: true, value: parsed.value };
+}
+
 function formFlag(value: FormDataEntryValue | null): boolean | null {
   if (value === "1" || value === "true") return true;
   if (value === "0" || value === "false") return false;
@@ -91,6 +102,8 @@ export async function POST(
   if (!stepsField.ok) return NextResponse.json({ error: stepsField.error }, { status: 400 });
   const cfgField = readFormSampler(form.get("cfg"), "cfg");
   if (!cfgField.ok) return NextResponse.json({ error: cfgField.error }, { status: 400 });
+  const negativeField = readFormNegative(form.get("negativePrompt"));
+  if (!negativeField.ok) return NextResponse.json({ error: negativeField.error }, { status: 400 });
 
   const uploads = form.getAll(BATCH_IMAGE_FIELD).filter(isUpload);
   if (uploads.length === 0) {
@@ -148,6 +161,7 @@ export async function POST(
         cfg: cfgField.value,
         sparseAttention: parseSparseForm(form.get("sparseAttention")),
         stepCache: parseStepCacheForm(form.get("stepCache")),
+        negativePrompt: negativeField.value,
       })
     );
   }

@@ -119,7 +119,8 @@ function openDatabase(): DB {
       steps INTEGER,
       cfg REAL,
       sparse_attention TEXT,
-      step_cache TEXT
+      step_cache TEXT,
+      negative_prompt TEXT
     );
     CREATE TABLE IF NOT EXISTS shots (
       id TEXT PRIMARY KEY,
@@ -158,7 +159,8 @@ function openDatabase(): DB {
       steps INTEGER,
       cfg REAL,
       sparse_attention TEXT,
-      step_cache TEXT
+      step_cache TEXT,
+      negative_prompt TEXT
     );
     CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY,
@@ -454,6 +456,12 @@ function migrate(db: DB) {
   if (!hasColumn(db, "shots", "step_cache")) {
     db.exec("ALTER TABLE shots ADD COLUMN step_cache TEXT");
   }
+  if (!hasColumn(db, "projects", "negative_prompt")) {
+    db.exec("ALTER TABLE projects ADD COLUMN negative_prompt TEXT");
+  }
+  if (!hasColumn(db, "shots", "negative_prompt")) {
+    db.exec("ALTER TABLE shots ADD COLUMN negative_prompt TEXT");
+  }
   if (!hasColumn(db, "jobs", "upscale_json")) {
     db.exec("ALTER TABLE jobs ADD COLUMN upscale_json TEXT");
   }
@@ -575,6 +583,7 @@ function mapProject(row: Record<string, unknown>): Project {
     cfg: decodeCfg(row.cfg),
     sparseAttention: decodeSparse(row.sparse_attention),
     stepCache: decodeStepCache(row.step_cache),
+    negativePrompt: decodeNegativePrompt(row.negative_prompt),
     ...trimFields(
       projectChainTrimFromStored(row.chain_trim_start_frames, row.drop_duplicate_frame)
     ),
@@ -713,6 +722,7 @@ function mapShot(row: Record<string, unknown>): Shot {
     cfg: decodeCfg(row.cfg),
     sparseAttention: decodeSparse(row.sparse_attention),
     stepCache: decodeStepCache(row.step_cache),
+    negativePrompt: decodeNegativePrompt(row.negative_prompt),
     enabled: row.enabled == null ? true : Number(row.enabled) !== 0,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -873,13 +883,20 @@ function decodeStepCache(value: unknown): StepCacheMode | null {
   return isStepCacheMode(value) ? value : null;
 }
 
+function decodeNegativePrompt(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
 export function createProject(
   name: string,
   description = "",
   loras: LoraRef[] = [],
   sampler: { steps?: number | null; cfg?: number | null } = {},
   sparseAttention: SparseAttentionMode | null = null,
-  stepCache: StepCacheMode | null = null
+  stepCache: StepCacheMode | null = null,
+  negativePrompt: string | null = null
 ): Project {
   const now = new Date().toISOString();
   const project: Project = {
@@ -913,13 +930,14 @@ export function createProject(
     cfg: sampler.cfg ?? null,
     sparseAttention,
     stepCache,
+    negativePrompt,
     generatedAudio: null,
   };
   getDb()
     .prepare(
       `INSERT INTO projects (
-        id, name, description, character_sheet_path, created_at, updated_at, loras_json, steps, cfg, sparse_attention, step_cache
-      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
+        id, name, description, character_sheet_path, created_at, updated_at, loras_json, steps, cfg, sparse_attention, step_cache, negative_prompt
+      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       project.id,
@@ -931,7 +949,8 @@ export function createProject(
       project.steps,
       project.cfg,
       project.sparseAttention,
-      project.stepCache
+      project.stepCache,
+      project.negativePrompt
     );
   fs.mkdirSync(path.join(uploadsDir(), project.id), { recursive: true });
   fs.mkdirSync(path.join(outputsDir(), project.id), { recursive: true });
@@ -971,6 +990,7 @@ export function updateProject(
       | "cfg"
       | "sparseAttention"
       | "stepCache"
+      | "negativePrompt"
     >
   > & {
     characterSheetPath?: string | null;
@@ -1033,6 +1053,7 @@ export function updateProject(
     cfg: patch.cfg === undefined ? current.cfg : patch.cfg,
     sparseAttention: patch.sparseAttention === undefined ? current.sparseAttention : patch.sparseAttention,
     stepCache: patch.stepCache === undefined ? current.stepCache : patch.stepCache,
+    negativePrompt: patch.negativePrompt === undefined ? current.negativePrompt : patch.negativePrompt,
     updatedAt: new Date().toISOString(),
   };
   getDb()
@@ -1046,7 +1067,7 @@ export function updateProject(
            music_bed_path = ?, music_level_db = ?, music_fade_in_sec = ?, music_fade_out_sec = ?,
            captions_path = ?, caption_mode = ?, shotlist_provider = ?, even_colour = ?,
            smooth_fps = ?, loras_json = ?, generated_audio = ?, steps = ?, cfg = ?,
-           sparse_attention = ?, step_cache = ?
+           sparse_attention = ?, step_cache = ?, negative_prompt = ?
        WHERE id = ?`
     )
     .run(
@@ -1082,6 +1103,7 @@ export function updateProject(
       next.cfg,
       next.sparseAttention,
       next.stepCache,
+      next.negativePrompt,
       id
     );
   return getProject(id);
@@ -1143,6 +1165,7 @@ export function createShot(input: {
   cfg?: number | null;
   sparseAttention?: SparseAttentionMode | null;
   stepCache?: StepCacheMode | null;
+  negativePrompt?: string | null;
   id?: string;
 }): Shot {
   const now = new Date().toISOString();
@@ -1169,6 +1192,7 @@ export function createShot(input: {
     cfg: input.cfg ?? null,
     sparseAttention: input.sparseAttention ?? null,
     stepCache: input.stepCache ?? null,
+    negativePrompt: input.negativePrompt ?? null,
     enabled: true,
     createdAt: now,
     updatedAt: now,
@@ -1179,8 +1203,8 @@ export function createShot(input: {
         id, project_id, position, prompt, preset_id, duration_sec,
         start_image_path, end_image_path, created_at, updated_at,
         comfyui_workflow, comfy_low_memory, chain_from_previous, chain_frame_back,
-        loras_json, generated_audio, steps, cfg, sparse_attention, step_cache
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        loras_json, generated_audio, steps, cfg, sparse_attention, step_cache, negative_prompt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       shot.id,
@@ -1202,7 +1226,8 @@ export function createShot(input: {
       shot.steps,
       shot.cfg,
       shot.sparseAttention,
-      shot.stepCache
+      shot.stepCache,
+      shot.negativePrompt
     );
   touchProject(shot.projectId);
   return shot;
@@ -1244,6 +1269,7 @@ export function updateShot(
         | "cfg"
         | "sparseAttention"
         | "stepCache"
+        | "negativePrompt"
       >,
       "seed" | "lockedJobId"
     >
@@ -1255,6 +1281,7 @@ export function updateShot(
     cfg?: number | null;
     sparseAttention?: SparseAttentionMode | null;
     stepCache?: StepCacheMode | null;
+    negativePrompt?: string | null;
   }
 ): Shot | undefined {
   const current = getShot(id);
@@ -1332,6 +1359,7 @@ export function updateShot(
     cfg: patch.cfg === undefined ? current.cfg : patch.cfg,
     sparseAttention: patch.sparseAttention === undefined ? current.sparseAttention : patch.sparseAttention,
     stepCache: patch.stepCache === undefined ? current.stepCache : patch.stepCache,
+    negativePrompt: patch.negativePrompt === undefined ? current.negativePrompt : patch.negativePrompt,
     enabled: patch.enabled === undefined ? current.enabled !== false : patch.enabled,
     updatedAt: new Date().toISOString(),
   };
@@ -1343,7 +1371,7 @@ export function updateShot(
            chain_from_previous = ?, chained_start_image_path = ?, chained_from_job_id = ?,
            seam_mode = ?, seam_fade_sec = ?, seam_fade_unit = ?, seam_fade_frames = ?,
            even_colour = ?, enabled = ?, loras_json = ?, steps = ?, cfg = ?, sparse_attention = ?,
-           step_cache = ?,
+           step_cache = ?, negative_prompt = ?,
            chain_frame_back = ?,
            chained_frame_back = ?, chained_frame_request = ?, drop_duplicate_frame = ?,
            chain_trim_start_frames = ?, seed = ?, seed_pinned = ?, locked_job_id = ?, updated_at = ?,
@@ -1372,6 +1400,7 @@ export function updateShot(
       next.cfg,
       next.sparseAttention,
       next.stepCache,
+      next.negativePrompt,
       next.chainFrameBack,
       next.chainedFrameBack,
       next.chainedFrameRequest,

@@ -1043,6 +1043,48 @@ async function testStepCache() {
   assert(posts === 2, `step cache tools should call the API, posts=${posts}`);
 }
 
+async function testNegativePrompt() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "star-dust-mcp-negative-"));
+  const still = path.join(dir, "still.png");
+  fs.writeFileSync(still, "png");
+  let posts = 0;
+  const mocked = mockFetch(async (call) => {
+    if (call.method === "POST" && call.path === "/api/projects") {
+      posts += 1;
+      const body = asRecord(call.json);
+      assert(body?.negativePrompt === "blurry, watermark", "project negative prompt");
+      return jsonResponse(
+        { id: "proj-negative", name: "Negative", description: "", negativePrompt: "blurry, watermark" },
+        201
+      );
+    }
+    if (call.method === "POST" && call.path === "/api/projects/proj-negative/shots") {
+      posts += 1;
+      assert(call.form?.get("negativePrompt") === "shot blur", "shot negative prompt");
+      return jsonResponse({ id: "shot-negative", projectId: "proj-negative", negativePrompt: "shot blur" }, 201);
+    }
+    return jsonResponse({ error: `unexpected ${call.method} ${call.path}` }, 500);
+  });
+  try {
+    await withTools(mocked.fetch, async (call) => {
+      const created = await call("create_project", { name: "Negative", negativePrompt: "blurry, watermark" });
+      assert(!created.isError, created.text);
+      assert(created.json?.negativePrompt === "blurry, watermark", created.text);
+      const added = await call("add_shot", {
+        projectId: "proj-negative",
+        prompt: "A lantern",
+        imagePath: still,
+        negativePrompt: "shot blur",
+      });
+      assert(!added.isError, added.text);
+      assert(added.json?.negativePrompt === "shot blur", added.text);
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert(posts === 2, `negative prompt tools should call the API, posts=${posts}`);
+}
+
 async function testUpscaleClip() {
   let body: Record<string, unknown> | null = null;
   const mocked = mockFetch((call) => {
@@ -1094,6 +1136,7 @@ async function main() {
   await testSampler();
   await testSpark();
   await testStepCache();
+  await testNegativePrompt();
   await testAddShot();
   await testAddShotRefusal();
   await testAddShots();

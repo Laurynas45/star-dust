@@ -24,6 +24,7 @@ import { parseLoraList } from "@/lib/loras";
 import { readSamplerFields } from "@/lib/sampler";
 import { readSparseField } from "@/lib/sparse-attention";
 import { readStepCacheField } from "@/lib/step-cache";
+import { readNegativePromptField } from "@/lib/negative-prompt";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import {
   CaptionMode,
@@ -163,6 +164,8 @@ export async function PATCH(
   if (!sparse.ok) return NextResponse.json({ error: sparse.error }, { status: 400 });
   const stepCache = readStepCacheField(body as Record<string, unknown>);
   if (!stepCache.ok) return NextResponse.json({ error: stepCache.error }, { status: 400 });
+  const negative = readNegativePromptField(body as Record<string, unknown>);
+  if (!negative.ok) return NextResponse.json({ error: negative.error }, { status: 400 });
   const styleBase = typeof body.styleBase === "string" ? body.styleBase : undefined;
   if (styleBase !== undefined) {
     const project = getProject(params.id);
@@ -208,6 +211,7 @@ export async function PATCH(
     cfg: sampler.cfg,
     sparseAttention: sparse.sparseAttention,
     stepCache: stepCache.stepCache,
+    negativePrompt: negative.negativePrompt,
   });
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json(updated);

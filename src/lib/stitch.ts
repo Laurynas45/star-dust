@@ -25,6 +25,7 @@ import { effectiveLoras } from "./loras";
 import { effectiveSparseAttention } from "./sparse-attention";
 import { effectiveStepCache } from "./step-cache";
 import { effectiveSampler, manifestSampler } from "./sampler";
+import { effectiveNegativePrompt, manifestNegativePrompt } from "./negative-prompt";
 import { generatedAudioFromModelName } from "./provider-info";
 import { upscaleManifest } from "./upscale-graph";
 import { finishedTake } from "./continuity";
@@ -785,6 +786,7 @@ async function concatClips(
         provider: job.provider,
         seed: job.seed ?? null,
         ...manifestSampler(effectiveSampler(project, part.shot)),
+        ...manifestNegativePrompt(effectiveNegativePrompt(project, part.shot)),
         durationSec: probed > 0 ? probed : job.durationSec ?? 0,
       };
     }),
@@ -802,6 +804,7 @@ async function concatClips(
       shotId: part.shotId,
       seed: job?.seed ?? null,
       ...manifestSampler(effectiveSampler(project, part.shot)),
+      ...manifestNegativePrompt(effectiveNegativePrompt(project, part.shot)),
       loras: effectiveLoras(project, part.shot),
       sparseAttention: effectiveSparseAttention(project, part.shot),
       stepCache: effectiveStepCache(project, part.shot),
