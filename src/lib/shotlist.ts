@@ -18,6 +18,7 @@ import { parseLoraList } from "./loras";
 import { parseCfgValue, parseStepsValue } from "./sampler";
 import { parseSparseValue } from "./sparse-attention";
 import { parseStepCacheValue } from "./step-cache";
+import { parseNegativePromptValue } from "./negative-prompt";
 import { loadCustomGraphById } from "./custom-workflow-files";
 import {
   COMFY_WORKFLOW_TITLES,
@@ -93,6 +94,7 @@ const ROOT_KEYS = [
   "cfg",
   "sparseAttention",
   "stepCache",
+  "negativePrompt",
   "shots",
 ] as const;
 
@@ -117,6 +119,7 @@ const SHOT_KEYS = [
   "cfg",
   "sparseAttention",
   "stepCache",
+  "negativePrompt",
 ] as const;
 
 const IMAGE_KEYS = ["file", "role"] as const;
@@ -175,6 +178,12 @@ export interface ShotListShot {
    * forecast inserts ForecastCache. Omitted in an older file means null.
    */
   stepCache: StepCacheMode | null;
+  /**
+   * Null inherits the project. Non-empty text replaces it.
+   * When both are null, the graph's built-in negative prompt is kept.
+   * Omitted in an older file means null. Blank is stored as null.
+   */
+  negativePrompt: string | null;
 }
 
 export interface ShotListOutput {
@@ -223,6 +232,12 @@ export interface ShotListDocument {
    * Omitted in an older file means null.
    */
   stepCache: StepCacheMode | null;
+  /**
+   * Null keeps the graph's built-in negative prompt.
+   * Non-empty text replaces that built-in text on graphs that have a negative input.
+   * Omitted in an older file means null. Blank is stored as null.
+   */
+  negativePrompt: string | null;
   shots: ShotListShot[];
 }
 
@@ -262,6 +277,7 @@ export interface ShotRenderSettings {
   cfg: number | null;
   sparseAttention: SparseAttentionMode | null;
   stepCache: StepCacheMode | null;
+  negativePrompt: string | null;
   shots: Array<{
     prompt: string;
     durationSec: number;
@@ -284,6 +300,7 @@ export interface ShotRenderSettings {
     cfg: number | null;
     sparseAttention: SparseAttentionMode | null;
     stepCache: StepCacheMode | null;
+    negativePrompt: string | null;
   }>;
 }
 
@@ -464,6 +481,21 @@ function readSparseListField(
 ): SparseAttentionMode | null | undefined {
   if (!("sparseAttention" in record) || record.sparseAttention == null) return null;
   const parsed = parseSparseValue(record.sparseAttention, where);
+  if (!parsed.ok) {
+    errors.push(parsed.error);
+    return undefined;
+  }
+  return parsed.value;
+}
+
+/** Omitted, null, or blank means unset. Non-empty text is an override. */
+function readNegativePromptListField(
+  record: Record<string, unknown>,
+  where: string,
+  errors: string[]
+): string | null | undefined {
+  if (!("negativePrompt" in record) || record.negativePrompt == null) return null;
+  const parsed = parseNegativePromptValue(record.negativePrompt, where);
   if (!parsed.ok) {
     errors.push(parsed.error);
     return undefined;
@@ -652,6 +684,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
   const projectCfg = readSamplerField(parsed, "cfg", "cfg", errors);
   const projectSparse = readSparseListField(parsed, "sparseAttention", errors);
   const projectStepCache = readStepCacheListField(parsed, "stepCache", errors);
+  const projectNegative = readNegativePromptListField(parsed, "negativePrompt", errors);
   let projectLoras: LoraRef[] | undefined;
   if (!("loras" in parsed) || parsed.loras === undefined) projectLoras = [];
   else {
@@ -823,6 +856,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
       const shotCfg = readSamplerField(entry, "cfg", `${label} cfg`, errors);
       const shotSparse = readSparseListField(entry, `${label} sparse attention`, errors);
       const shotStepCache = readStepCacheListField(entry, `${label} step cache`, errors);
+      const shotNegative = readNegativePromptListField(entry, `${label} negative prompt`, errors);
       let shotLoras: LoraRef[] | null | undefined;
       if (!("loras" in entry) || entry.loras == null) shotLoras = null;
       else {
@@ -852,6 +886,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
         shotCfg === undefined ||
         shotSparse === undefined ||
         shotStepCache === undefined ||
+        shotNegative === undefined ||
         starts !== 1 ||
         ends > 1
       ) {
@@ -878,6 +913,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
         cfg: shotCfg,
         sparseAttention: shotSparse,
         stepCache: shotStepCache,
+        negativePrompt: shotNegative,
       });
     });
   }
@@ -898,6 +934,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
     projectCfg === undefined ||
     projectSparse === undefined ||
     projectStepCache === undefined ||
+    projectNegative === undefined ||
     typeof parsed.name !== "string" ||
     typeof parsed.description !== "string" ||
     typeof parsed.styleBase !== "string" ||
@@ -928,6 +965,7 @@ export function validateShotList(bundle: ShotListBundle): ShotListCheck {
       cfg: projectCfg,
       sparseAttention: projectSparse,
       stepCache: projectStepCache,
+      negativePrompt: projectNegative,
       shots,
     },
     errors: [],
@@ -1017,6 +1055,7 @@ export function buildShotList(projectId: string): { document: ShotListDocument; 
     cfg: project.cfg,
     sparseAttention: project.sparseAttention,
     stepCache: project.stepCache,
+    negativePrompt: project.negativePrompt,
     shots: shots.map((shot) => {
       const images: ShotListImage[] = [
         { file: place(shot.startImagePath, shot.position, "start"), role: "start" },
@@ -1045,6 +1084,7 @@ export function buildShotList(projectId: string): { document: ShotListDocument; 
         cfg: shot.cfg,
         sparseAttention: shot.sparseAttention,
         stepCache: shot.stepCache,
+        negativePrompt: shot.negativePrompt,
       };
     }),
   };
@@ -1077,7 +1117,7 @@ export function shotListJson(document: ShotListDocument): string {
 }
 
 function omitUnsetSampler(key: string, value: unknown): unknown {
-  if ((key === "steps" || key === "cfg") && value == null) return undefined;
+  if ((key === "steps" || key === "cfg" || key === "negativePrompt") && value == null) return undefined;
   return value;
 }
 
@@ -1128,6 +1168,7 @@ export function renderSettingsOf(projectId: string): ShotRenderSettings {
     cfg: document.cfg,
     sparseAttention: document.sparseAttention,
     stepCache: document.stepCache,
+    negativePrompt: document.negativePrompt,
     shots: document.shots.map((shot) => {
       const start = shot.images.find((image) => image.role === "start");
       const end = shot.images.find((image) => image.role === "end");
@@ -1153,6 +1194,7 @@ export function renderSettingsOf(projectId: string): ShotRenderSettings {
         cfg: shot.cfg,
         sparseAttention: shot.sparseAttention,
         stepCache: shot.stepCache,
+        negativePrompt: shot.negativePrompt,
       };
     }),
   };
@@ -1198,6 +1240,7 @@ export function importShotList(bundle: ShotListBundle): ShotListImport {
       cfg: doc.cfg,
       sparseAttention: doc.sparseAttention,
       stepCache: doc.stepCache,
+      negativePrompt: doc.negativePrompt,
       outputFps: doc.output.fps,
       outputWidth: doc.output.width,
       outputHeight: doc.output.height,
@@ -1233,6 +1276,7 @@ export function importShotList(bundle: ShotListBundle): ShotListImport {
         cfg: shot.cfg,
         sparseAttention: shot.sparseAttention,
         stepCache: shot.stepCache,
+        negativePrompt: shot.negativePrompt,
       });
       updateShot(created.id, {
         enabled: shot.enabled,

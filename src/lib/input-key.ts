@@ -10,6 +10,8 @@ import { effectiveSparseAttention } from "./sparse-attention";
 import { planSpark } from "./sparse-run";
 import { effectiveStepCache } from "./step-cache";
 import { planForecast } from "./step-cache-run";
+import { effectiveNegativePrompt, negativePromptKeyToken } from "./negative-prompt";
+import { planNegativePrompt } from "./negative-prompt-run";
 import { modelNameFor } from "./provider-info";
 import { resolveChainTrimStartFrames } from "./stitch";
 import { getProject, getSettings, listJobs, listShots, resolveDataPath } from "./storage";
@@ -48,6 +50,8 @@ export type ClipKeyParts = {
   sparse?: string;
   /** Set only when ForecastCache is inserted into the graph. Absent keeps older keys stable. */
   forecast?: string;
+  /** Set only when a negative prompt override is written into the graph. Absent keeps older keys stable. */
+  negative?: string;
 };
 
 export function normalizeSeed(seed: number): number {
@@ -95,6 +99,7 @@ export function buildInputKey(parts: ClipKeyParts): string {
   if (parts.sampler) canonical.sampler = parts.sampler;
   if (parts.sparse) canonical.sparse = parts.sparse;
   if (parts.forecast) canonical.forecast = parts.forecast;
+  if (parts.negative) canonical.negative = parts.negative;
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -203,6 +208,7 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
         ? "forecast"
         : ""
       : "";
+  const negativeToken = negativeTokenFor(provider, comfy?.workflow ?? null, project, shot);
   return {
     image: sourceToken(shot, upstreamKey),
     endImage: fileToken(shot.endImagePath),
@@ -220,12 +226,26 @@ function clipParts(shot: Shot, seed: number, upstreamKey: string): ClipKeyParts 
     ...(samplerToken ? { sampler: samplerToken } : {}),
     ...(sparseToken ? { sparse: sparseToken } : {}),
     ...(forecastToken ? { forecast: forecastToken } : {}),
+    ...(negativeToken ? { negative: negativeToken } : {}),
   };
 }
 
 function clipLoadsLoras(workflow: string): boolean {
   if (shouldInjectLoras(workflow)) return true;
   return customGraphLoadsLoras(workflow);
+}
+
+function negativeTokenFor(
+  provider: string,
+  workflow: string | null,
+  project: Project | undefined,
+  shot: Shot
+): string {
+  if (!project || !isProviderId(provider)) return "";
+  const override = effectiveNegativePrompt(project, shot);
+  if (override == null) return "";
+  const graph = workflow && isComfyGraphId(workflow) ? workflow : null;
+  return negativePromptKeyToken(planNegativePrompt(provider, graph, override).applied);
 }
 
 function samplerTokenFor(

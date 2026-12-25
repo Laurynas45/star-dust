@@ -15,6 +15,7 @@ import { effectiveLoras } from "./loras";
 import { effectiveSparseAttention } from "./sparse-attention";
 import { effectiveStepCache } from "./step-cache";
 import { effectiveSampler, manifestSampler } from "./sampler";
+import { effectiveNegativePrompt, manifestNegativePrompt } from "./negative-prompt";
 import { COMFY_WORKFLOWS, comfyWorkflowFromModelName, generatedAudioFromModelName } from "./provider-info";
 import { upscaleManifest, type UpscaleManifest } from "./upscale-graph";
 import { isComfyWorkflowId, isCustomGraphId } from "./types";
@@ -63,6 +64,8 @@ export interface TakeManifest {
   steps?: number;
   /** Present when the shot or project sets CFG. */
   cfg?: number;
+  /** Present when the shot or project sets a negative prompt. */
+  negativePrompt?: string;
   /** True when this take was queued with LTX generated audio on. */
   generatedAudio: boolean;
   /** off leaves the graph as it is. spark asks for Model Sparse Attention. */
@@ -332,6 +335,9 @@ function manifestFor(
     seedPinned: Boolean(shot.seedPinned),
     loras: effectiveLoras(getProject(shot.projectId) ?? { loras: [] }, shot),
     ...manifestSampler(effectiveSampler(getProject(shot.projectId) ?? { steps: null, cfg: null }, shot)),
+    ...manifestNegativePrompt(
+      effectiveNegativePrompt(getProject(shot.projectId) ?? { negativePrompt: null }, shot)
+    ),
     sparseAttention: effectiveSparseAttention(getProject(shot.projectId) ?? { sparseAttention: null }, shot),
     stepCache: effectiveStepCache(getProject(shot.projectId) ?? { stepCache: null }, shot),
     generatedAudio: generatedAudioFromModelName(job.modelName),
@@ -493,6 +499,7 @@ export async function buildEditExport(projectId: string): Promise<EditExport> {
         provider: part.job.provider,
         seed: part.job.seed ?? null,
         ...manifestSampler(effectiveSampler(project, part.shot)),
+        ...manifestNegativePrompt(effectiveNegativePrompt(project, part.shot)),
         durationSec: part.info.durationSec,
       })),
       sheetAbs

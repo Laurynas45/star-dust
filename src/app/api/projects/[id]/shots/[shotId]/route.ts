@@ -4,6 +4,7 @@ import { parseLoraList } from "@/lib/loras";
 import { readSamplerFields } from "@/lib/sampler";
 import { readSparseField } from "@/lib/sparse-attention";
 import { readStepCacheField } from "@/lib/step-cache";
+import { readNegativePromptField } from "@/lib/negative-prompt";
 import { generationIsRefused, MINOR_SEXUAL_REFUSAL } from "@/lib/safety";
 import { deleteShot, getJob, getProject, getShot, updateShot } from "@/lib/storage";
 import { ComfyGraphId, LoraRef, SeamFadeUnit, SeamMode, clampChainFrameBack, clampChainTrimStartFrames, clampDuration, clampSeamFade, clampSeamFadeFrames, effectivePrompt, isComfyGraphId, isSeamFadeUnit, presetById } from "@/lib/types";
@@ -103,6 +104,8 @@ export async function PATCH(
     if (!sparse.ok) return NextResponse.json({ error: sparse.error }, { status: 400 });
     const stepCache = readStepCacheField(body as Record<string, unknown>);
     if (!stepCache.ok) return NextResponse.json({ error: stepCache.error }, { status: 400 });
+    const negative = readNegativePromptField(body as Record<string, unknown>);
+    if (!negative.ok) return NextResponse.json({ error: negative.error }, { status: 400 });
     let lockedJobId: string | null | undefined;
     if (body.lockedJobId === null) lockedJobId = null;
     else if (typeof body.lockedJobId === "string" && body.lockedJobId) {
@@ -142,6 +145,7 @@ export async function PATCH(
       cfg: sampler.cfg,
       sparseAttention: sparse.sparseAttention,
       stepCache: stepCache.stepCache,
+      negativePrompt: negative.negativePrompt,
     });
     return NextResponse.json(updated);
   }

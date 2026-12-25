@@ -3,6 +3,7 @@ import { parseLoraList } from "@/lib/loras";
 import { readSamplerFields } from "@/lib/sampler";
 import { readSparseField } from "@/lib/sparse-attention";
 import { readStepCacheField } from "@/lib/step-cache";
+import { readNegativePromptField } from "@/lib/negative-prompt";
 import { createProject, listProjects } from "@/lib/storage";
 import { LoraRef } from "@/lib/types";
 
@@ -29,13 +30,16 @@ export async function POST(req: NextRequest) {
   if (!sparse.ok) return NextResponse.json({ error: sparse.error }, { status: 400 });
   const stepCache = readStepCacheField(body as Record<string, unknown>);
   if (!stepCache.ok) return NextResponse.json({ error: stepCache.error }, { status: 400 });
+  const negative = readNegativePromptField(body as Record<string, unknown>);
+  if (!negative.ok) return NextResponse.json({ error: negative.error }, { status: 400 });
   const project = createProject(
     name,
     description,
     loras,
     sampler,
     sparse.sparseAttention ?? null,
-    stepCache.stepCache ?? null
+    stepCache.stepCache ?? null,
+    negative.negativePrompt ?? null
   );
   return NextResponse.json(project, { status: 201 });
 }

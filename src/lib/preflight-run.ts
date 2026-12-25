@@ -4,6 +4,8 @@ import { customGraphPreflightBox } from "./custom-workflow-files";
 import { buildPreflight, PreflightReport } from "./preflight";
 import { effectiveSampler } from "./sampler";
 import { planSampler } from "./sampler-run";
+import { effectiveNegativePrompt } from "./negative-prompt";
+import { planNegativePrompt } from "./negative-prompt-run";
 import { AppSettings, Project, Shot, isCustomGraphId } from "./types";
 
 /**
@@ -31,6 +33,11 @@ export function preflightStoredProject(
         choice.workflow,
         effectiveSampler(project, shot)
       ).notes.join(" ");
+      const negativeNote = planNegativePrompt(
+        settings.provider,
+        choice.workflow,
+        effectiveNegativePrompt(project, shot)
+      ).notes.join(" ");
       return {
         id: shot.id,
         position: shot.position,
@@ -45,6 +52,7 @@ export function preflightStoredProject(
         width: size?.width ?? null,
         height: size?.height ?? null,
         ...(samplerNote ? { samplerNote } : {}),
+        ...(negativeNote ? { negativeNote } : {}),
       };
     }),
   });

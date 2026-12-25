@@ -2683,7 +2683,18 @@ async function checkCustomGraphs() {
     assert(injected["7"]?.inputs?.image === "start.png", "custom injection writes the start image");
     assert(injected["5"]?.inputs?.text === "a lantern over the water", "custom injection writes the prompt");
     assert(injected["9"]?.inputs?.seed === 4242, "custom injection writes the seed");
-    assert(injected["6"]?.inputs?.text === negativeBefore, "a mapped negative prompt is left as exported");
+    assert(injected["6"]?.inputs?.text === negativeBefore, "a mapped negative prompt is left as exported when no override is set");
+    const injectedNegative = custom.injectCustomWorkflow(valid.nodes, valid.map, {
+      imageName: "start.png",
+      prompt: "a lantern over the water",
+      seed: 4242,
+      durationSec: 4,
+      width: 320,
+      height: 180,
+      lowMemory: false,
+      negativePrompt: "no watermark",
+    });
+    assert(injectedNegative["6"]?.inputs?.text === "no watermark", "a mapped negative prompt is written when an override is set");
     const fitted = wan.wanFrameSize(320, 180);
     assert(injected["8"]?.inputs?.width === fitted.width, "custom width matches the Wan fit");
     assert(injected["8"]?.inputs?.height === fitted.height, "custom height matches the Wan fit");
@@ -4571,6 +4582,283 @@ async function checkSampler() {
   assert(legacy.ok, `an older shot list failed: ${legacy.ok ? "" : legacy.errors.join(" | ")}`);
   if (!legacy.ok) throw new Error("unreachable");
   assert(legacy.project.steps == null && legacy.project.cfg == null, "an omitted sampler stays unset");
+}
+
+async function checkNegativePrompt() {
+  const negative = await import("../src/lib/negative-prompt");
+  const negativeRun = await import("../src/lib/negative-prompt-run");
+  const custom = await import("../src/lib/custom-workflow");
+  const storage = await import("../src/lib/storage");
+  const keys = await import("../src/lib/input-key");
+  const shotlist = await import("../src/lib/shotlist");
+  const preflight = await import("../src/lib/preflight-run");
+  const renderLib = await import("../src/lib/render");
+  const { NextRequest } = await import("next/server");
+  const projectsRoute = await import("../src/app/api/projects/route");
+  const projectRoute = await import("../src/app/api/projects/[id]/route");
+  const shotRoute = await import("../src/app/api/projects/[id]/shots/[shotId]/route");
+
+  assert(negative.effectiveNegativePrompt({ negativePrompt: null }, { negativePrompt: null }) == null, "both unset keeps the graph default");
+  assert(
+    negative.effectiveNegativePrompt({ negativePrompt: "project blur" }, { negativePrompt: null }) === "project blur",
+    "a shot inherits the project negative prompt"
+  );
+  assert(
+    negative.effectiveNegativePrompt({ negativePrompt: "project blur" }, { negativePrompt: "shot blur" }) === "shot blur",
+    "a shot negative prompt replaces the project"
+  );
+  assert(negative.parseNegativePromptValue("  blurry  ").ok && negative.parseNegativePromptValue("  blurry  ").ok, "trim is allowed");
+  const trimmed = negative.parseNegativePromptValue("  blurry  ");
+  assert(trimmed.ok && trimmed.value === "blurry", "override text is trimmed");
+  const blank = negative.parseNegativePromptValue("   ");
+  assert(blank.ok && blank.value == null, "blank text is unset");
+  const empty = negative.parseNegativePromptValue("");
+  assert(empty.ok && empty.value == null, "an empty string is unset");
+  assert(!negative.parseNegativePromptValue(12).ok, "a number is not a negative prompt");
+  assert(negative.parseNegativePromptValue(null).ok && negative.parseNegativePromptValue(null).ok, "null is unset");
+
+  function loadGraph(name: string) {
+    return JSON.parse(fs.readFileSync(path.join(process.cwd(), "workflows", name), "utf8")) as Record<
+      string,
+      { class_type?: string; inputs?: Record<string, unknown> }
+    >;
+  }
+
+  const wanBuiltIn = "blurry, static, overexposed, low quality, text, watermark";
+  const ltx25BuiltIn = "pc game, console game, video game, cartoon, childish, ugly";
+  const same = loadGraph("comfyui-wan22-ti2v-5b.api.json");
+  assert(negative.applyShippedNegativePrompt(same, "wan", null).workflow === same, "an empty override is the same object");
+  assert(same["6"]?.inputs?.text === wanBuiltIn, "Wan keeps its built-in negative when unset");
+
+  const wan = negative.applyShippedNegativePrompt(loadGraph("comfyui-wan22-ti2v-5b.api.json"), "wan", "no text, no watermark");
+  assert(wan.workflow["6"]?.inputs?.text === "no text, no watermark" && wan.applied === "no text, no watermark", "Wan writes node 6");
+  assert(wan.workflow["5"]?.inputs?.text === "", "Wan positive prompt stays");
+
+  const flf = negative.applyShippedNegativePrompt(loadGraph("comfyui-wan22-14b-flf2v.api.json"), "wan-flf", "static, watermark");
+  assert(flf.workflow["8"]?.inputs?.text === "static, watermark" && flf.applied === "static, watermark", "Wan FLF writes node 8");
+
+  const ltx = negative.applyShippedNegativePrompt(loadGraph("comfyui-ltx23-i2v.api.json"), "ltx", "blurry, watermark");
+  assert(ltx.workflow["5"]?.inputs?.text === "blurry, watermark" && ltx.applied === "blurry, watermark", "LTX-2.3 writes node 5");
+
+  const ltx25 = negative.applyShippedNegativePrompt(loadGraph("comfyui-ltx25-i2v.api.json"), "ltx25", "blurry, low quality");
+  assert(ltx25.workflow["6"]?.inputs?.text === "blurry, low quality", "LTX-2.5 writes node 6");
+  assert(loadGraph("comfyui-ltx25-i2v.api.json")["6"]?.inputs?.text === ltx25BuiltIn, "the shipped LTX-2.5 file still has its built-in negative");
+
+  const svd = negative.applyShippedNegativePrompt(loadGraph("comfyui-svd-i2v.api.json"), "svd", "blurry");
+  assert(svd.applied == null && svd.notes.some((note) => /SVD has no negative/.test(note)), "SVD is left alone");
+  const h3 = negative.applyShippedNegativePrompt(loadGraph("comfyui-minimax-h3-i2v.api.json"), "minimax-h3", "blurry");
+  assert(h3.applied == null && h3.notes.some((note) => /MiniMax H3 has no negative/.test(note)), "MiniMax H3 is left alone");
+
+  const exampleDir = path.join(process.cwd(), "examples", "workflows");
+  const workflowDir = path.join(process.env.STAR_DUST_DATA || "", "workflows");
+  fs.mkdirSync(workflowDir, { recursive: true });
+  for (const slug of ["hunyuan-video-1.5-720p-i2v", "vimoo-v1-ti2v-lite-distilled"]) {
+    fs.copyFileSync(path.join(exampleDir, `${slug}.api.json`), path.join(workflowDir, `${slug}.api.json`));
+    fs.copyFileSync(path.join(exampleDir, `${slug}.map.json`), path.join(workflowDir, `${slug}.map.json`));
+  }
+
+  const hunyuanApi = JSON.parse(fs.readFileSync(path.join(exampleDir, "hunyuan-video-1.5-720p-i2v.api.json"), "utf8"));
+  const hunyuanMap = JSON.parse(fs.readFileSync(path.join(exampleDir, "hunyuan-video-1.5-720p-i2v.map.json"), "utf8"));
+  const hunyuan = custom.validateCustomGraph(hunyuanApi, hunyuanMap);
+  assert(hunyuan.ok, hunyuan.ok ? "" : hunyuan.errors.join(" | "));
+  if (!hunyuan.ok) throw new Error("unreachable");
+  const hunyuanBefore = hunyuan.nodes["93"]?.inputs?.text;
+  const hunyuanKept = custom.injectCustomWorkflow(hunyuan.nodes, hunyuan.map, {
+    imageName: "start.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 2,
+    width: 320,
+    height: 180,
+    lowMemory: false,
+  });
+  assert(hunyuanKept["93"]?.inputs?.text === hunyuanBefore, "Hunyuan keeps the export negative when unset");
+  const hunyuanWrote = custom.injectCustomWorkflow(hunyuan.nodes, hunyuan.map, {
+    imageName: "start.png",
+    prompt: "a lantern",
+    seed: 1,
+    durationSec: 2,
+    width: 320,
+    height: 180,
+    lowMemory: false,
+    negativePrompt: "blurry, watermark",
+  });
+  assert(hunyuanWrote["93"]?.inputs?.text === "blurry, watermark", "Hunyuan writes the mapped negative prompt");
+  const hunyuanApplied = negative.applyCustomNegativePrompt(hunyuan.nodes, hunyuan.map, "low quality");
+  assert(hunyuanApplied.applied === "low quality" && hunyuanApplied.workflow["93"]?.inputs?.text === "low quality", "a mapped custom graph writes the override");
+
+  const vimooApi = JSON.parse(fs.readFileSync(path.join(exampleDir, "vimoo-v1-ti2v-lite-distilled.api.json"), "utf8"));
+  const vimooMap = JSON.parse(fs.readFileSync(path.join(exampleDir, "vimoo-v1-ti2v-lite-distilled.map.json"), "utf8"));
+  const vimoo = custom.validateCustomGraph(vimooApi, vimooMap);
+  assert(vimoo.ok, vimoo.ok ? "" : vimoo.errors.join(" | "));
+  if (!vimoo.ok) throw new Error("unreachable");
+  const vimooSkip = negative.applyCustomNegativePrompt(vimoo.nodes, vimoo.map, "blurry");
+  assert(vimooSkip.applied == null && vimooSkip.notes.some((note) => /does not name a negativePrompt/.test(note)), "Vimoo leaves an unmapped negative alone");
+
+  const plannedHunyuan = negativeRun.planNegativePrompt("comfyui", "custom:hunyuan-video-1.5-720p-i2v", "no text");
+  assert(plannedHunyuan.applied === "no text", "plan writes a mapped custom negative");
+  const plannedVimoo = negativeRun.planNegativePrompt("comfyui", "custom:vimoo-v1-ti2v-lite-distilled", "no text");
+  assert(plannedVimoo.applied == null && plannedVimoo.notes.some((note) => /does not name a negativePrompt/.test(note)), "plan notes an unmapped custom negative");
+  const plannedMock = negativeRun.planNegativePrompt("mock", "wan", "blurry");
+  assert(plannedMock.applied == null && plannedMock.notes.some((note) => /Mock does not use it/.test(note)), "Mock stores and does not use it");
+  const plannedFal = negativeRun.planNegativePrompt("fal", "wan", "blurry");
+  assert(plannedFal.applied == null && plannedFal.notes.some((note) => /fal request has no negative-prompt field/.test(note)), "fal does not send it");
+  const plannedRep = negativeRun.planNegativePrompt("replicate", "wan", "blurry");
+  assert(plannedRep.applied == null && plannedRep.notes.some((note) => /Replicate request has no negative-prompt field/.test(note)), "Replicate does not send it");
+
+  const falSrc = fs.readFileSync(path.join(process.cwd(), "src/lib/providers/fal.ts"), "utf8");
+  const replicateSrc = fs.readFileSync(path.join(process.cwd(), "src/lib/providers/replicate.ts"), "utf8");
+  assert(!/negativePrompt|negative_prompt/.test(falSrc), "the fal request is left untouched");
+  assert(!/negativePrompt|negative_prompt/.test(replicateSrc), "the Replicate request is left untouched");
+
+  const made = await projectsRoute.POST(
+    new NextRequest("http://127.0.0.1:3000/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Negative", negativePrompt: "  blurry, watermark  " }),
+    })
+  );
+  const madeBody = (await made.json()) as { id?: string; negativePrompt?: string | null };
+  assert(made.status === 201 && madeBody.negativePrompt === "blurry, watermark", "create project stores a trimmed negative prompt");
+  const badMade = await projectsRoute.POST(
+    new NextRequest("http://127.0.0.1:3000/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Bad negative", negativePrompt: 4 }),
+    })
+  );
+  assert(badMade.status === 400, "a numeric negative prompt is rejected");
+
+  const apiProject = storage.getProject(madeBody.id!);
+  assert(apiProject?.negativePrompt === "blurry, watermark", "the stored project keeps the override");
+  const patched = await projectRoute.PATCH(
+    new NextRequest(`http://127.0.0.1:3000/api/projects/${apiProject!.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ negativePrompt: null }),
+    }),
+    { params: { id: apiProject!.id } }
+  );
+  assert(patched.status === 200 && storage.getProject(apiProject!.id)?.negativePrompt == null, "PATCH null clears the project override");
+
+  const still = storage.saveUpload(apiProject!.id, "negative.png", solidPng(dataDir, "negative.png", "teal"));
+  const apiShot = storage.createShot({
+    projectId: apiProject!.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: still,
+  });
+  const shotPatch = await shotRoute.PATCH(
+    new NextRequest(`http://127.0.0.1:3000/api/projects/${apiProject!.id}/shots/${apiShot.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ negativePrompt: "shot blur" }),
+    }),
+    { params: { id: apiProject!.id, shotId: apiShot.id } }
+  );
+  assert(shotPatch.status === 200 && storage.getShot(apiShot.id)?.negativePrompt === "shot blur", "shot PATCH stores the override");
+  const blankShot = await shotRoute.PATCH(
+    new NextRequest(`http://127.0.0.1:3000/api/projects/${apiProject!.id}/shots/${apiShot.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ negativePrompt: "   " }),
+    }),
+    { params: { id: apiProject!.id, shotId: apiShot.id } }
+  );
+  assert(blankShot.status === 200 && storage.getShot(apiShot.id)?.negativePrompt == null, "blank shot text stores unset");
+
+  const previous = storage.getSettings();
+  storage.saveSettings({ provider: "comfyui", comfyuiWorkflow: "wan" });
+  const keyProject = storage.createProject("Negative keys", "");
+  const keyStill = storage.saveUpload(keyProject.id, "negative-key.png", solidPng(dataDir, "negative-key.png", "teal"));
+  const keyShot = storage.createShot({
+    projectId: keyProject.id,
+    prompt: "A lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: keyStill,
+  });
+  const beforeKey = keys.desiredClipKey(keyShot);
+  storage.updateProject(keyProject.id, { negativePrompt: null });
+  assert(keys.desiredClipKey(storage.getShot(keyShot.id)!) === beforeKey, "a null negative prompt leaves the content key unchanged");
+  storage.updateProject(keyProject.id, { negativePrompt: "blurry, watermark" });
+  const withNegative = keys.desiredClipKey(storage.getShot(keyShot.id)!);
+  assert(beforeKey !== withNegative, "an applied Wan negative prompt changes the content key");
+  storage.updateShot(keyShot.id, { negativePrompt: "shot only" });
+  assert(keys.desiredClipKey(storage.getShot(keyShot.id)!) !== withNegative, "a shot override changes the content key");
+  storage.saveSettings({ provider: "comfyui", comfyuiWorkflow: "svd" });
+  storage.updateShot(keyShot.id, { negativePrompt: null, comfyuiWorkflow: "svd" });
+  const svdBefore = keys.desiredClipKey(storage.getShot(keyShot.id)!);
+  storage.updateProject(keyProject.id, { negativePrompt: "blurry" });
+  assert(keys.desiredClipKey(storage.getShot(keyShot.id)!) === svdBefore, "SVD does not put a skipped negative prompt in the content key");
+  storage.saveSettings({ provider: "mock", comfyuiWorkflow: "svd" });
+  const mockBefore = keys.desiredClipKey(storage.getShot(keyShot.id)!);
+  storage.updateProject(keyProject.id, { negativePrompt: "blurry, again" });
+  assert(keys.desiredClipKey(storage.getShot(keyShot.id)!) === mockBefore, "Mock does not put a negative prompt in the content key");
+
+  const noted = preflight.preflightStoredProject(
+    storage.getProject(keyProject.id)!,
+    storage.listShots(keyProject.id),
+    storage.getSettings()
+  );
+  assert(noted.notes.some((note) => /does not use/.test(note.note) && /Negative prompt/.test(note.note)), "Mock preflight says the negative prompt is stored");
+  storage.saveSettings({ provider: "comfyui", comfyuiWorkflow: "svd" });
+  const svdNote = preflight.preflightStoredProject(
+    storage.getProject(keyProject.id)!,
+    storage.listShots(keyProject.id),
+    storage.getSettings()
+  );
+  assert(svdNote.notes.some((note) => /SVD has no negative/.test(note.note)), "SVD preflight names the unused negative prompt");
+
+  storage.saveSettings({ provider: "mock", comfyuiWorkflow: "wan" });
+  storage.updateProject(keyProject.id, { negativePrompt: "blurry, watermark" });
+  const mockShot = storage.createShot({
+    projectId: keyProject.id,
+    prompt: "A second lantern.",
+    presetId: "slow-zoom-in",
+    durationSec: 2,
+    startImagePath: storage.saveUpload(keyProject.id, "negative-mock.png", solidPng(dataDir, "negative-mock.png", "navy")),
+  });
+  const mockRender = renderLib.renderShot(mockShot.id);
+  assert(
+    mockRender.ok && /Mock does not use it/.test(mockRender.ok ? mockRender.jobs[0]?.providerNote ?? "" : ""),
+    mockRender.ok ? mockRender.jobs[0]?.providerNote : mockRender.error
+  );
+
+  storage.updateProject(keyProject.id, { negativePrompt: "project blur" });
+  storage.updateShot(keyShot.id, { negativePrompt: "shot blur", comfyuiWorkflow: null });
+  const built = shotlist.buildShotList(keyProject.id);
+  assert(built.document.negativePrompt === "project blur", "export writes the project negative prompt");
+  assert(built.document.shots.find((shot) => shot.negativePrompt === "shot blur"), "export writes the shot override");
+  const packed = shotlist.shotListJson(built.document);
+  assert(packed.includes('"negativePrompt": "project blur"') && !/"negativePrompt": null/.test(packed), "export omits a null negative prompt");
+  const imported = shotlist.importShotList({ json: packed, files: built.files, source: "json" });
+  assert(imported.ok, `negative import failed: ${imported.ok ? "" : imported.errors.join(" | ")}`);
+  if (!imported.ok) throw new Error("unreachable");
+  assert(storage.getProject(imported.project.id)?.negativePrompt === "project blur", "import keeps the project negative prompt");
+  assert(
+    storage.listShots(imported.project.id).some((shot) => shot.negativePrompt === "shot blur"),
+    "import keeps the shot override"
+  );
+  const omitted = JSON.parse(packed) as { negativePrompt?: string; shots: { negativePrompt?: string }[] };
+  delete omitted.negativePrompt;
+  for (const shot of omitted.shots) delete shot.negativePrompt;
+  const omittedImport = shotlist.importShotList({ json: JSON.stringify(omitted), files: built.files, source: "json" });
+  assert(omittedImport.ok, `omitted negative import failed: ${omittedImport.ok ? "" : omittedImport.errors.join(" | ")}`);
+  if (!omittedImport.ok) throw new Error("unreachable");
+  assert(omittedImport.project.negativePrompt == null, "an omitted project setting stays unset");
+  assert(storage.listShots(omittedImport.project.id).every((shot) => shot.negativePrompt == null), "an omitted shot setting stays unset");
+  const badDoc = JSON.parse(packed) as { negativePrompt: unknown };
+  badDoc.negativePrompt = 9;
+  const badImport = shotlist.importShotList({ json: JSON.stringify(badDoc), files: built.files, source: "json" });
+  assert(!badImport.ok && badImport.errors.some((error) => /negativePrompt/.test(error)), badImport.ok ? "" : badImport.errors.join(" | "));
+
+  storage.saveSettings({
+    provider: previous.provider,
+    comfyuiWorkflow: previous.comfyuiWorkflow,
+    comfyLowMemory: previous.comfyLowMemory,
+  });
 }
 
 async function checkShotBatch() {
@@ -14143,6 +14431,7 @@ async function main() {
   await checkStepCache();
   await checkLoras();
   await checkSampler();
+  await checkNegativePrompt();
   await checkComfyProgress();
   await checkShotBatch();
   await checkUpscale();

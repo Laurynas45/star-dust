@@ -510,11 +510,17 @@ export type CustomInjectInput = {
   width: number;
   height: number;
   lowMemory: boolean;
+  /**
+   * When set, and the mapping names negativePrompt, that text replaces the export.
+   * Null or omitted leaves the export's text. A mapping with no negativePrompt is left alone.
+   */
+  negativePrompt?: string | null;
 };
 
 /**
  * Writes the mapped values into a copy of the graph.
- * The negative prompt is not written: Star Dust has no negative field, so the export's text stays.
+ * The negative prompt is written only when an override is set and the mapping names negativePrompt.
+ * Otherwise the export's text stays. It is not cleared.
  * Model filenames already in the graph stay. Throws if a mapped input is missing, so a partial write is not returned.
  */
 export function injectCustomWorkflow(nodes: ApiGraph, map: CustomGraphMap, opts: CustomInjectInput): ApiGraph {
@@ -530,6 +536,7 @@ export function injectCustomWorkflow(nodes: ApiGraph, map: CustomGraphMap, opts:
     }
   }
   if (map.prompt) writeBinding(next, map.prompt, opts.prompt);
+  if (map.negativePrompt && opts.negativePrompt) writeBinding(next, map.negativePrompt, opts.negativePrompt);
   if (map.seed) writeBinding(next, map.seed, opts.seed);
   if (map.frames) {
     const count = snapFrameCount(opts.durationSec, map.frames, frameCap(map, opts.lowMemory));

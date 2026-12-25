@@ -8,6 +8,8 @@ import { clipKeyForSeed, effectiveSeed, freshSeed, upstreamCutKey } from "./inpu
 import { CUSTOM_LORA_NOT_APPLIED, effectiveLoras, shouldInjectLoras } from "./loras";
 import { effectiveSampler } from "./sampler";
 import { planSampler } from "./sampler-run";
+import { effectiveNegativePrompt } from "./negative-prompt";
+import { planNegativePrompt } from "./negative-prompt-run";
 import { effectiveSparseAttention } from "./sparse-attention";
 import { planSpark, workflowWouldApplySpark } from "./sparse-run";
 import { effectiveStepCache } from "./step-cache";
@@ -458,15 +460,27 @@ function forecastNoteFor(provider: ProviderId, shot: Shot | undefined, workflow:
   );
 }
 
+function negativeNoteFor(provider: ProviderId, shot: Shot | undefined, workflow: ComfyGraphId | null): string {
+  if (!shot) return "";
+  const project = getProject(shot.projectId);
+  if (!project) return "";
+  return planNegativePrompt(
+    provider,
+    provider === "comfyui" ? workflow : null,
+    effectiveNegativePrompt(project, shot)
+  ).notes.join(" ");
+}
+
 function withJobNotes(
   providerNote: string,
   samplerNote: string,
   loraNote: string,
   sparkNote: string,
   forecastNote: string,
+  negativeNote: string,
   chainNote: string
 ): string {
-  return [providerNote, samplerNote, loraNote, sparkNote, forecastNote, chainNote]
+  return [providerNote, samplerNote, loraNote, sparkNote, forecastNote, negativeNote, chainNote]
     .filter((part) => part.length > 0)
     .join(" ");
 }
@@ -501,12 +515,14 @@ function queueJob(
   const loraNote = loraNoteFor(provider, shot, workflow);
   const sparkNote = sparkNoteFor(provider, shot, workflow);
   const forecastNote = forecastNoteFor(provider, shot, workflow);
+  const negativeNote = negativeNoteFor(provider, shot, workflow);
   const providerNote = withJobNotes(
     described.providerNote,
     samplerNote,
     loraNote,
     sparkNote,
     forecastNote,
+    negativeNote,
     chain ? chainProviderNote(chain.awaitPreviousFrame, shot.chainFrameBack) : ""
   );
   return createJob({
@@ -1087,6 +1103,7 @@ export function retryFromJob(
       loraNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       sparkNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       forecastNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
+      negativeNoteFor(provider, shot, provider === "comfyui" ? comfy.workflow : null),
       chainPlan && chainPlan.ok ? chainProviderNote(chainPlan.awaitPreviousFrame, shotForChain?.chainFrameBack ?? 0) : ""
     ),
     modelName: described.modelName,

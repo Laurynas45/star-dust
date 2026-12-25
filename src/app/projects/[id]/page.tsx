@@ -11,6 +11,7 @@ import { chainDepth, chainDepthLabel, chainDepthNote } from "@/lib/chain-depth";
 import { ComfyReadinessPanel, ShotComfyNote } from "@/components/ComfyReadinessPanel";
 import { LoraEditor } from "@/components/LoraEditor";
 import { SamplerFields } from "@/components/SamplerFields";
+import { NegativePromptField } from "@/components/NegativePromptField";
 import { shouldInjectLoras } from "@/lib/loras";
 import { effectiveSampler, formatSamplerBesideSeed } from "@/lib/sampler";
 import type { ComfyServerCheck } from "@/lib/comfy-readiness";
@@ -290,6 +291,7 @@ export default function ProjectStudioPage() {
   const [shotGeneratedAudio, setShotGeneratedAudio] = useState("");
   const [shotSparse, setShotSparse] = useState("");
   const [shotStepCache, setShotStepCache] = useState("");
+  const [shotNegative, setShotNegative] = useState("");
   const [chainNew, setChainNew] = useState(false);
   const [chainBackNew, setChainBackNew] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
@@ -636,6 +638,7 @@ export default function ProjectStudioPage() {
       if (shotGeneratedAudio) form.set("generatedAudio", shotGeneratedAudio === "1" ? "true" : "false");
       if (shotSparse === "off" || shotSparse === "spark") form.set("sparseAttention", shotSparse);
       if (shotStepCache === "off" || shotStepCache === "forecast") form.set("stepCache", shotStepCache);
+      if (shotNegative.trim()) form.set("negativePrompt", shotNegative.trim());
       if (chainNew) {
         form.set("chainFromPrevious", "1");
         form.set("chainFrameBack", String(chainBackNew));
@@ -651,6 +654,7 @@ export default function ProjectStudioPage() {
       setShotGeneratedAudio("");
       setShotSparse("");
       setShotStepCache("");
+      setShotNegative("");
       setChainNew(false);
       setChainBackNew(0);
       await load();
@@ -918,6 +922,7 @@ export default function ProjectStudioPage() {
     cfg?: number | null;
     sparseAttention?: SparseAttentionMode | null;
     stepCache?: StepCacheMode | null;
+    negativePrompt?: string | null;
   }) {
     const res = await fetch(`/api/projects/${projectId}`, {
       method: "PATCH",
@@ -956,6 +961,7 @@ export default function ProjectStudioPage() {
       cfg?: number | null;
       sparseAttention?: SparseAttentionMode | null;
       stepCache?: StepCacheMode | null;
+      negativePrompt?: string | null;
     }
   ) {
     const res = await fetch(`/api/projects/${projectId}/shots/${shotId}`, {
@@ -1719,7 +1725,7 @@ export default function ProjectStudioPage() {
         </div>
       )}
       <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-        <p className="text-sm font-medium text-white">Steps and CFG</p>
+        <p className="text-sm font-medium text-white">Steps, CFG, and negative prompt</p>
         <SamplerFields
           steps={project.steps}
           cfg={project.cfg}
@@ -1727,6 +1733,12 @@ export default function ProjectStudioPage() {
           cfgPlaceholder="graph default"
           hint="Empty keeps the graph default. A shot value replaces this one. Steps are a whole number from 1 to 100. CFG is a number from 0 to 30. Mock, fal, and Replicate store these and do not sample with them."
           onChange={(patch) => void saveProjectPatch(patch)}
+        />
+        <NegativePromptField
+          value={project.negativePrompt}
+          placeholder="graph default"
+          hint="Empty keeps the graph's built-in negative prompt. Text replaces that built-in text on Wan 2.2, LTX-2.3, LTX-2.5, and a custom graph whose mapping names negativePrompt. SVD and MiniMax H3 have no negative input. A shot value replaces this one. Mock, fal, and Replicate store this and do not send it."
+          onChange={(negativePrompt) => void saveProjectPatch({ negativePrompt })}
         />
       </div>
 
@@ -1968,6 +1980,22 @@ export default function ProjectStudioPage() {
                 inheritLabel={`Project default (${project.stepCache === "forecast" ? "forecast" : "off"})`}
                 onChange={(value) => setShotStepCache(value ?? "")}
               />
+              <label className="text-xs text-[var(--muted)]">
+                Negative prompt
+                <textarea
+                  className="input mt-1 min-h-16 resize-y"
+                  placeholder={
+                    project.negativePrompt
+                      ? "project negative prompt"
+                      : "graph default"
+                  }
+                  value={shotNegative}
+                  onChange={(e) => setShotNegative(e.target.value)}
+                />
+                <span className="mt-1 block leading-relaxed">
+                  Empty inherits the project, then the graph&apos;s built-in negative prompt.
+                </span>
+              </label>
             </div>
           )}
           {provider === "comfyui" &&
@@ -2234,6 +2262,12 @@ export default function ProjectStudioPage() {
                       cfgPlaceholder={project.cfg != null ? `project ${project.cfg}` : "graph default"}
                       hint="Empty uses the project value. A number replaces it. Steps are 1–100. CFG is 0–30."
                       onChange={(patch) => void saveShotPatch(shot.id, patch)}
+                    />
+                    <NegativePromptField
+                      value={shot.negativePrompt}
+                      placeholder={project.negativePrompt ? "project negative prompt" : "graph default"}
+                      hint="Empty inherits the project, then the graph's built-in negative prompt. Text replaces that."
+                      onChange={(negativePrompt) => void saveShotPatch(shot.id, { negativePrompt })}
                     />
                     <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
                       {SEED_PIN_NOTE} {seedBackendNote(provider)}

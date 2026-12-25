@@ -60,6 +60,11 @@ import { applyStepCacheMode, effectiveStepCache } from "../step-cache";
 import { applyForecastCheck, workflowWouldApplyForecast } from "../step-cache-run";
 import { effectiveLoras, shouldInjectLoras } from "../loras";
 import { applyCustomSampler, applyShippedSampler, effectiveSampler } from "../sampler";
+import {
+  applyCustomNegativePrompt,
+  applyShippedNegativePrompt,
+  effectiveNegativePrompt,
+} from "../negative-prompt";
 import { assessWorkflows, prepareGraphChecks, serverCheck } from "../comfy-readiness-run";
 import {
   buildUpscaleGraph,
@@ -927,6 +932,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
       width: pixels?.width ?? 0,
       height: pixels?.height ?? 0,
       lowMemory: plan.lowMemory,
+      negativePrompt: negativeForJob(job),
     });
   } else {
     const fps = 6;
@@ -958,6 +964,7 @@ export async function runComfyuiGenerate(jobId: string): Promise<void> {
       : applyStepCacheMode(workflow, stepCacheForJob(job), { kind: "shipped", workflowId: plan.workflow })
   ).workflow;
   workflow = applySampler(workflow, plan.workflow, samplerForJob(job), customGraph);
+  workflow = applyNegative(workflow, plan.workflow, negativeForJob(job), customGraph);
 
   // Stand-in servers used in tests do not expose /api/object_info. Leave the graph alone then.
   // A real ComfyUI lists required inputs. Omitted ones fail validation, and the server does not fill defaults.
@@ -1473,6 +1480,28 @@ function applySampler(
   }
   if (isComfyWorkflowId(workflowId)) return applyShippedSampler(workflow, override).workflow;
   return workflow;
+}
+
+function applyNegative(
+  workflow: Workflow,
+  workflowId: ComfyGraphId,
+  override: string | null,
+  customGraph: CustomGraph | null
+): Workflow {
+  if (override == null) return workflow;
+  if (customGraph && isCustomGraphId(workflowId)) {
+    return applyCustomNegativePrompt(workflow, customGraph.map, override).workflow;
+  }
+  if (isComfyWorkflowId(workflowId)) return applyShippedNegativePrompt(workflow, workflowId, override).workflow;
+  return workflow;
+}
+
+function negativeForJob(job: { projectId: string; shotId?: string }): string | null {
+  if (!job.shotId) return null;
+  const shot = getShot(job.shotId);
+  const project = getProject(job.projectId);
+  if (!shot || !project) return null;
+  return effectiveNegativePrompt(project, shot);
 }
 
 function samplerForJob(job: { projectId: string; shotId?: string }): { steps: number | null; cfg: number | null } {

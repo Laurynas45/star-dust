@@ -58,7 +58,8 @@ export type PreflightCode =
   | "several-actions"
   | "chain-camera"
   | "chain-shot-size"
-  | "sampler";
+  | "sampler"
+  | "negative";
 
 export type PreflightNote = {
   id: string;
@@ -88,6 +89,8 @@ export type PreflightShotInput = {
   height: number | null;
   /** Set when a stored step count or CFG is not written as entered. */
   samplerNote?: string;
+  /** Set when a stored negative prompt is not written as entered. */
+  negativeNote?: string;
 };
 
 export type PreflightInput = {
@@ -142,6 +145,7 @@ const CODE_ORDER: PreflightCode[] = [
   "chain-camera",
   "chain-shot-size",
   "sampler",
+  "negative",
 ];
 
 const PRESET_CAMERA: Record<string, string> = {
@@ -242,6 +246,15 @@ export function buildPreflight(input: PreflightInput): PreflightReport {
           note: shot.samplerNote,
           reason: `Star Dust reports this so a step count or CFG is not dropped quietly. ${HINT}`,
           fix: "Use a value this graph can write, or clear the field to keep the graph default.",
+        })
+      );
+    }
+    if (shot.negativeNote) {
+      draft.push(
+        shotNote(shot, "negative", {
+          note: shot.negativeNote,
+          reason: `Star Dust reports this so a negative prompt is not dropped quietly. ${HINT}`,
+          fix: "Use a graph that has a negative prompt input, or clear the field to keep the graph default.",
         })
       );
     }

@@ -175,6 +175,12 @@ export interface Project {
    */
   stepCache: StepCacheMode | null;
   /**
+   * Negative prompt for shots that do not set their own.
+   * Null keeps the graph's built-in negative prompt.
+   * Non-empty text replaces that built-in text on graphs that have a negative input.
+   */
+  negativePrompt: string | null;
+  /**
    * EBU R128 on the final file. Null means on only when a clip has audio.
    * Off when every clip is silent, even if this is true.
    * A music bed masters to −14 LUFS instead when this is on or left at the default.
@@ -281,6 +287,11 @@ export interface Shot {
    * forecast inserts ForecastCache even when the project is off.
    */
   stepCache: StepCacheMode | null;
+  /**
+   * Null uses the project negative prompt. Non-empty text replaces it.
+   * When both are null, the graph's built-in negative prompt is kept.
+   */
+  negativePrompt: string | null;
   /** When true, the next take starts from a frame near the end of the previous shot. */
   chainFromPrevious: boolean;
   /**
