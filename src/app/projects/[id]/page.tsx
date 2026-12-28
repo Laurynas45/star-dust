@@ -2628,9 +2628,9 @@ export default function ProjectStudioPage() {
                                 {locked ? " · locked" : ""}
                                 {take.seed != null ? ` · seed ${take.seed}` : ""}
                                 {take.upscale
-                                  ? ` · upscaled${take.upscale.factor ? ` x${take.upscale.factor}` : ""}${
-                                      take.upscale.deflicker ? "" : ", deflicker off"
-                                    }`
+                                  ? ` · upscaled${take.upscale.method === "ravu" ? " RAVU" : ""}${
+                                      take.upscale.factor ? ` x${take.upscale.factor}` : ""
+                                    }${take.upscale.deflicker ? "" : ", deflicker off"}`
                                   : ""}
                                 {take.clipCheck?.flagged
                                   ? take.clipCheck.includeAnyway

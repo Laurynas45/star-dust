@@ -768,11 +768,15 @@ function parseUpscale(raw: unknown): ClipUpscale | undefined {
     if (typeof value.sourceJobId !== "string" || !value.sourceJobId.trim()) return undefined;
     if (typeof value.model !== "string" || !value.model.trim()) return undefined;
     if (value.factor != null && value.factor !== 1.5 && value.factor !== 2) return undefined;
+    if (value.method != null && value.method !== "model" && value.method !== "ravu") return undefined;
+    if (value.radius != null && value.radius !== 2 && value.radius !== 3 && value.radius !== 4) return undefined;
     return {
       sourceJobId: value.sourceJobId,
       model: value.model,
       factor: value.factor == null ? null : value.factor,
       deflicker: value.deflicker !== false,
+      ...(value.method === "ravu" || value.method === "model" ? { method: value.method } : {}),
+      ...(value.radius === 2 || value.radius === 3 || value.radius === 4 ? { radius: value.radius } : {}),
     };
   } catch {
     return undefined;

@@ -9,19 +9,25 @@ import { fetchComfyObjectInfo, resolveComfyBase } from "./providers/comfyui";
 import { createJob, getSettings, getShot, listJobs, resolveDataPath } from "./storage";
 import type { Job, UpscaleFactor } from "./types";
 import {
+  RAVU_MODEL_LABEL,
   UPSCALE_CREDIT_NOTE,
   UPSCALE_TAKE_NAME,
   checkUpscaleReadiness,
   formatUpscaleIssues,
   parseUpscaleDeflicker,
   parseUpscaleFactor,
+  parseUpscaleMethod,
   parseUpscaleModelName,
+  parseUpscaleRadius,
+  upscaleNeedsTargetSize,
   upscaleNote,
   upscaleTargetSize,
 } from "./upscale-graph";
 
 export type UpscaleRequest = {
   model?: unknown;
+  method?: unknown;
+  radius?: unknown;
   factor?: unknown;
   deflicker?: unknown;
   /** Completed take to upscale. Omit to use the take the stitch would use. */
@@ -71,7 +77,14 @@ export async function queueClipUpscale(
   if (!shot || shot.projectId !== projectId) {
     return { ok: false, status: 404, error: "Shot not found" };
   }
-  const model = parseUpscaleModelName(request.model);
+  const method = parseUpscaleMethod(request.method);
+  if (!method.ok) return { ok: false, status: 400, error: method.error };
+  const radius = parseUpscaleRadius(request.radius);
+  if (!radius.ok) return { ok: false, status: 400, error: radius.error };
+  const model =
+    method.method === "ravu"
+      ? ({ ok: true, name: RAVU_MODEL_LABEL } as const)
+      : parseUpscaleModelName(request.model);
   if (!model.ok) return { ok: false, status: 400, error: model.error };
   const factor = parseUpscaleFactor(request.factor);
   if (!factor.ok) return { ok: false, status: 400, error: factor.error };
@@ -94,7 +107,7 @@ export async function queueClipUpscale(
   const clipAbs = resolveDataPath(source.outputPath);
   let width: number | null = null;
   let height: number | null = null;
-  if (factor.factor != null) {
+  if (upscaleNeedsTargetSize(method.method, factor.factor) && factor.factor != null) {
     try {
       const probed = probeVideoStream(clipAbs);
       const target = upscaleTargetSize(probed.width, probed.height, factor.factor);
@@ -122,8 +135,10 @@ export async function queueClipUpscale(
   }
   if (fetched.ok) {
     const readiness = checkUpscaleReadiness(fetched.objectInfo, {
-      modelName: model.name,
+      modelName: method.method === "ravu" ? null : model.name,
       deflicker: deflicker.deflicker,
+      method: method.method,
+      radius: radius.radius,
       width,
       height,
     });
@@ -141,6 +156,8 @@ export async function queueClipUpscale(
     model: model.name,
     factor: factor.factor,
     deflicker: deflicker.deflicker,
+    method: method.method,
+    ...(method.method === "ravu" ? { radius: radius.radius } : {}),
   };
   const job = createJob({
     projectId,

@@ -16,6 +16,8 @@ export async function POST(
   const body = await req.json().catch(() => ({}));
   const result = await queueClipUpscale(params.id, params.shotId, {
     model: body.model,
+    method: body.method,
+    radius: body.radius,
     factor: body.factor,
     deflicker: body.deflicker,
     jobId: body.jobId,
