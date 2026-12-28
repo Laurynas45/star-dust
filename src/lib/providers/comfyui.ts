@@ -71,7 +71,10 @@ import {
   checkUpscaleReadiness,
   fillUpscaleGraph,
   formatUpscaleIssues,
+  upscaleMethodOf,
   upscaleModelSlots,
+  upscaleNeedsTargetSize,
+  upscaleRadiusOf,
   upscaleTargetSize,
   type UpscaleGraph,
 } from "../upscale-graph";
@@ -1188,7 +1191,9 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
 
   let width: number | null = null;
   let height: number | null = null;
-  if (settings.factor != null) {
+  const method = upscaleMethodOf(settings);
+  const radius = upscaleRadiusOf(settings);
+  if (upscaleNeedsTargetSize(method, settings.factor) && settings.factor != null) {
     try {
       const probed = probeVideoStream(clipAbs);
       const target = upscaleTargetSize(probed.width, probed.height, settings.factor);
@@ -1205,8 +1210,10 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
   const standIn = readiness.httpStatus === 404 && !readiness.reachable;
   if (!standIn && objectInfo !== undefined) {
     const checked = checkUpscaleReadiness(objectInfo, {
-      modelName: settings.model,
+      modelName: method === "ravu" ? null : settings.model,
       deflicker: settings.deflicker,
+      method,
+      radius,
       width,
       height,
     });
@@ -1233,10 +1240,16 @@ export async function runComfyUpscale(jobId: string): Promise<void> {
       videoName,
       modelName: settings.model,
       deflicker: settings.deflicker,
+      method,
+      radius,
       width,
       height,
     });
-    const slots = upscaleModelSlots({ modelName: settings.model, deflicker: settings.deflicker });
+    const slots = upscaleModelSlots({
+      modelName: method === "ravu" ? null : settings.model,
+      deflicker: settings.deflicker,
+      method,
+    });
     if (objectInfo !== undefined) {
       const filled = fillUpscaleGraph(workflow, objectInfo, slots);
       if (filled.blocked.length > 0) {

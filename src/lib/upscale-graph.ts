@@ -6,6 +6,8 @@
  * ImageScale and GetImageSize (nodes.py and comfy_extras/nodes_images.py),
  * OpticalFlowLoader (comfy_extras/nodes_void.py),
  * VideoDeflicker (comfy_extras/nodes_video_deflicker.py).
+ * ImageUpscaleRAVU is a core node added after ComfyUI v0.50.0
+ * (Comfy-Org/ComfyUI PR #18674, comfy_extras/nodes_ravu.py).
  * The graph is built here. The shipped JSON is the deflicker-on, model-size case.
  */
 
@@ -16,7 +18,7 @@ import {
   type ModelSlot,
   type ReadinessIssue,
 } from "./comfy-readiness";
-import type { ClipUpscale, UpscaleFactor } from "./types";
+import type { ClipUpscale, RavuRadius, UpscaleFactor, UpscaleMethod } from "./types";
 
 export const UPSCALE_GRAPH_FILE = "workflows/comfyui-upscale.api.json";
 export const UPSCALE_GRAPH_TITLE = "Upscale clip";
@@ -42,16 +44,48 @@ export const UPSCALE_THRESHOLD = 0.1;
 
 export const UPSCALE_TAKE_NAME = "ComfyUI clip upscale";
 
+/** Stored on a RAVU take in place of a weight file name. */
+export const RAVU_MODEL_LABEL = "RAVU 2x";
+export const RAVU_RADIUS_DEFAULT: RavuRadius = 3;
+export const RAVU_NODE = "ImageUpscaleRAVU";
+
 export const UPSCALE_CREDIT_NOTE =
   "This pass does not spend hosted credits. ComfyUI on your machine is not billed here.";
 
 export const UPSCALE_HONESTY =
   "This sharpens and enlarges the finished clip. It does not fix a face, a character, or motion, and it does not regenerate the shot. The original take stays on disk.";
 
+export function upscaleMethodOf(upscale: Pick<ClipUpscale, "method">): UpscaleMethod {
+  return upscale.method === "ravu" ? "ravu" : "model";
+}
+
+export function upscaleRadiusOf(upscale: Pick<ClipUpscale, "radius">): RavuRadius {
+  return upscale.radius === 2 || upscale.radius === 4 ? upscale.radius : RAVU_RADIUS_DEFAULT;
+}
+
+/**
+ * Model x1.5 and x2 resize to that multiple of the source.
+ * RAVU already doubles, so only x1.5 needs a resize after the 2x pass.
+ */
+export function upscaleNeedsTargetSize(method: UpscaleMethod, factor: UpscaleFactor | null): boolean {
+  if (factor == null) return false;
+  if (method === "ravu" && factor === 2) return false;
+  return true;
+}
+
 /** Shown on the job and in the edit manifest. */
 export function upscaleNote(upscale: ClipUpscale): string {
-  const size = upscale.factor == null ? "the model's own size" : `x${upscale.factor}`;
+  const method = upscaleMethodOf(upscale);
+  const size =
+    upscale.factor == null
+      ? method === "ravu"
+        ? "RAVU 2x"
+        : "the model's own size"
+      : `x${upscale.factor}`;
   const flicker = upscale.deflicker ? "deflicker on" : "deflicker off";
+  if (method === "ravu") {
+    return `Upscaled from take ${upscale.sourceJobId} with ${RAVU_MODEL_LABEL} (radius ${upscaleRadiusOf(upscale)}), ${size}, ${flicker}.`;
+  }
   return `Upscaled from take ${upscale.sourceJobId} with ${upscale.model}, ${size}, ${flicker}.`;
 }
 
@@ -68,13 +102,17 @@ export type UpscaleGraph = Record<string, UpscaleNode>;
 export type UpscaleGraphInput = {
   /** Name LoadVideo receives after the clip is uploaded. */
   videoName: string;
-  /** File name UpscaleModelLoader receives. */
+  /** File name UpscaleModelLoader receives. Unused when method is ravu. */
   modelName: string;
   /** False omits OpticalFlowLoader and VideoDeflicker. */
   deflicker: boolean;
+  /** Omitted means the current model path. */
+  method?: UpscaleMethod;
+  /** ImageUpscaleRAVU radius. Used only when method is ravu. Default 3. */
+  radius?: RavuRadius;
   /**
    * Even pixel size of the source clip times the factor.
-   * Omit both to keep the upscale model's own size.
+   * Omit both to keep the upscale model's own size, or RAVU's 2x output.
    */
   width?: number | null;
   height?: number | null;
@@ -122,6 +160,19 @@ export function buildUpscaleGraph(input: UpscaleGraphInput): UpscaleGraph {
     input.height > 0;
   const width = resize ? Math.round(input.width as number) : 0;
   const height = resize ? Math.round(input.height as number) : 0;
+  const method = input.method === "ravu" ? "ravu" : "model";
+  const radius = input.radius === 2 || input.radius === 4 ? input.radius : RAVU_RADIUS_DEFAULT;
+
+  if (method === "ravu") {
+    return buildRavuUpscaleGraph({
+      videoName: input.videoName,
+      deflicker: input.deflicker,
+      radius,
+      resize,
+      width,
+      height,
+    });
+  }
 
   const graph: UpscaleGraph = {
     "1": node("LoadVideo", "Load Video", { file: input.videoName }),
@@ -192,6 +243,98 @@ export function buildUpscaleGraph(input: UpscaleGraphInput): UpscaleGraph {
   return graph;
 }
 
+function buildRavuUpscaleGraph(input: {
+  videoName: string;
+  deflicker: boolean;
+  radius: RavuRadius;
+  resize: boolean;
+  width: number;
+  height: number;
+}): UpscaleGraph {
+  const graph: UpscaleGraph = {
+    "1": node("LoadVideo", "Load Video", { file: input.videoName }),
+    "2": node("GetVideoComponents", "Get Video Components", { video: link("1", 0) }),
+    "3": node(RAVU_NODE, "Upscale Image/Mask (RAVU 2x)", {
+      image: link("2", 0),
+      radius: input.radius,
+    }),
+  };
+
+  let images: UpscaleLink = link("3", 0);
+  let nextId = 4;
+  if (input.resize) {
+    const scaleId = String(nextId);
+    graph[scaleId] = node("ImageScale", "Scale To Target", {
+      image: link("3", 0),
+      upscale_method: "lanczos",
+      width: input.width,
+      height: input.height,
+      crop: "disabled",
+    });
+    images = link(scaleId, 0);
+    nextId += 1;
+  }
+
+  if (input.deflicker) {
+    let guide: UpscaleLink;
+    if (input.resize) {
+      const guideId = String(nextId);
+      graph[guideId] = node("ImageScale", "Scale Guide", {
+        image: link("2", 0),
+        upscale_method: "lanczos",
+        width: input.width,
+        height: input.height,
+        crop: "disabled",
+      });
+      guide = link(guideId, 0);
+      nextId += 1;
+    } else {
+      const sizeId = String(nextId);
+      const guideId = String(nextId + 1);
+      graph[sizeId] = node("GetImageSize", "Get Image Size", { image: link("3", 0) });
+      graph[guideId] = node("ImageScale", "Scale Guide", {
+        image: link("2", 0),
+        upscale_method: "lanczos",
+        width: link(sizeId, 0),
+        height: link(sizeId, 1),
+        crop: "disabled",
+      });
+      guide = link(guideId, 0);
+      nextId += 2;
+    }
+    const flowId = String(nextId);
+    const deflickerId = String(nextId + 1);
+    graph[flowId] = node("OpticalFlowLoader", "Load Optical Flow Model", {
+      model_name: RAFT_CHECKPOINT,
+    });
+    graph[deflickerId] = node("VideoDeflicker", "Video Deflicker", {
+      optical_flow: link(flowId, 0),
+      images,
+      guide,
+      strength: UPSCALE_STRENGTH,
+      direction: UPSCALE_DIRECTION,
+      threshold: UPSCALE_THRESHOLD,
+    });
+    images = link(deflickerId, 0);
+    nextId += 2;
+  }
+
+  const createId = String(nextId);
+  const saveId = String(nextId + 1);
+  graph[createId] = node("CreateVideo", "Create Video", {
+    images,
+    audio: link("2", 1),
+    fps: link("2", 2),
+  });
+  graph[saveId] = node("SaveVideo", "Save Video", {
+    video: link(createId, 0),
+    filename_prefix: "star-dust-upscale",
+    format: "auto",
+    codec: "auto",
+  });
+  return graph;
+}
+
 /** The file committed under workflows/. Deflicker on, model size, placeholders. */
 export function shippedUpscaleGraph(): UpscaleGraph {
   return buildUpscaleGraph({
@@ -204,9 +347,10 @@ export function shippedUpscaleGraph(): UpscaleGraph {
 export function upscaleModelSlots(input: {
   modelName: string | null;
   deflicker: boolean;
+  method?: UpscaleMethod;
 }): ModelSlot[] {
   const slots: ModelSlot[] = [];
-  if (input.modelName) {
+  if (input.method !== "ravu" && input.modelName) {
     slots.push({
       classType: "UpscaleModelLoader",
       input: "model_name",
@@ -238,12 +382,18 @@ const RAFT_FILE =
 const MODEL_UNSET =
   `UpscaleModelLoader needs the file name ComfyUI lists under ${UPSCALE_MODEL_FOLDER}. Star Dust does not download weights. The render does not start.`;
 
+const RAVU_MISSING =
+  "Missing node ImageUpscaleRAVU. ComfyUI newer than v0.50.0 added this core node (Comfy-Org/ComfyUI PR #18674, merged 25 Dec 2026). This server's /object_info list does not include it, so this ComfyUI is v0.50.0 or older, or the node was removed. Update ComfyUI to master or the next release after v0.50.0. Star Dust does not install nodes.";
+
 function rewriteIssue(issue: ReadinessIssue): ReadinessIssue {
   if (issue.kind === "node" && issue.classType === "VideoDeflicker") {
     return { ...issue, nextStep: DEFLICKER_NODE };
   }
   if (issue.kind === "node" && issue.classType === "OpticalFlowLoader") {
     return { ...issue, nextStep: FLOW_NODE };
+  }
+  if (issue.kind === "node" && issue.classType === RAVU_NODE) {
+    return { ...issue, nextStep: RAVU_MISSING };
   }
   if (issue.kind === "model" && issue.classType === "OpticalFlowLoader") {
     return { ...issue, nextStep: RAFT_FILE };
@@ -262,29 +412,35 @@ export function checkUpscaleReadiness(
   input: {
     modelName: string | null;
     deflicker: boolean;
+    method?: UpscaleMethod;
+    radius?: RavuRadius;
     width?: number | null;
     height?: number | null;
     /** A graph already built. Tests use this to plant a bad combo value. */
     graph?: UpscaleGraph;
   }
 ): ComfyReadiness {
+  const method = input.method === "ravu" ? "ravu" : "model";
   const graph =
     input.graph ??
     buildUpscaleGraph({
       videoName: UPSCALE_VIDEO_PLACEHOLDER,
       modelName: input.modelName || UPSCALE_MODEL_PLACEHOLDER,
       deflicker: input.deflicker,
+      method,
+      radius: input.radius,
       width: input.width,
       height: input.height,
     });
   const slots = upscaleModelSlots({
-    modelName: input.modelName,
+    modelName: method === "ravu" ? null : input.modelName,
     deflicker: input.deflicker,
+    method,
   });
   const readiness = checkComfyReadiness(graph, objectInfo, slots);
   const missingNodes = readiness.missingNodes.map(rewriteIssue);
   const missingModels = readiness.missingModels.map(rewriteIssue);
-  if (!input.modelName) {
+  if (method !== "ravu" && !input.modelName) {
     missingModels.push({
       kind: "model",
       classType: "UpscaleModelLoader",
@@ -324,6 +480,8 @@ export type UpscaleManifest = {
   sourceVersion: number | null;
   sourceFilename: string | null;
   model: string;
+  method: UpscaleMethod;
+  radius: RavuRadius | null;
   factor: UpscaleFactor | null;
   deflicker: boolean;
   strength: number;
@@ -341,6 +499,8 @@ export function upscaleManifest(
     sourceVersion: source?.version ?? null,
     sourceFilename: source?.filename ?? null,
     model: upscale.model,
+    method: upscaleMethodOf(upscale),
+    radius: upscaleMethodOf(upscale) === "ravu" ? upscaleRadiusOf(upscale) : null,
     factor: upscale.factor,
     deflicker: upscale.deflicker,
     strength: UPSCALE_STRENGTH,
@@ -392,6 +552,26 @@ export function parseUpscaleFactor(
   if (value === 1.5 || value === "1.5" || value === "x1.5") return { ok: true, factor: 1.5 };
   if (value === 2 || value === "2" || value === "x2") return { ok: true, factor: 2 };
   return { ok: false, error: "factor must be omitted, x1.5, or x2." };
+}
+
+/** Omitted means the current model path. */
+export function parseUpscaleMethod(
+  value: unknown
+): { ok: true; method: UpscaleMethod } | { ok: false; error: string } {
+  if (value == null || value === "" || value === "model") return { ok: true, method: "model" };
+  if (value === "ravu") return { ok: true, method: "ravu" };
+  return { ok: false, error: "method must be omitted, model, or ravu." };
+}
+
+/** Omitted means 3. Used when method is ravu. */
+export function parseUpscaleRadius(
+  value: unknown
+): { ok: true; radius: RavuRadius } | { ok: false; error: string } {
+  if (value == null || value === "") return { ok: true, radius: RAVU_RADIUS_DEFAULT };
+  if (value === 2 || value === "2") return { ok: true, radius: 2 };
+  if (value === 3 || value === "3") return { ok: true, radius: 3 };
+  if (value === 4 || value === "4") return { ok: true, radius: 4 };
+  return { ok: false, error: "radius must be 2, 3, or 4." };
 }
 
 /** Omitted means on. */

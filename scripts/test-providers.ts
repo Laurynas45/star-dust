@@ -6471,9 +6471,56 @@ async function checkUpscale() {
   assert(!graph.parseUpscaleModelName("../weights/x.pth").ok, "a path is not a model name");
   assert(!graph.parseUpscaleFactor(3).ok, "x3 is not a factor");
   assert(graph.parseUpscaleDeflicker(undefined).deflicker === true, "deflicker defaults on");
+  assert(graph.parseUpscaleMethod(undefined).method === "model", "method defaults to model");
+  assert(!graph.parseUpscaleMethod("esrgan").ok, "an unknown method is refused");
+  assert(graph.parseUpscaleRadius(undefined).radius === 3, "radius defaults to 3");
+  assert(!graph.parseUpscaleRadius(1).ok && !graph.parseUpscaleRadius(5).ok, "radius outside 2-4 is refused");
+
+  const ravuX2 = graph.buildUpscaleGraph({
+    videoName: "clip.mp4",
+    modelName: "",
+    deflicker: true,
+    method: "ravu",
+    radius: 4,
+  });
+  assert(byType(ravuX2, "ImageUpscaleRAVU")[0]?.[1].inputs.image?.[0] === "2", "RAVU reads the clip frames");
+  assert(byType(ravuX2, "ImageUpscaleRAVU")[0]?.[1].inputs.radius === 4, "RAVU uses the chosen radius");
+  assert(!Object.values(ravuX2).some((node) => node.class_type === "UpscaleModelLoader" || node.class_type === "ImageUpscaleWithModel"), "RAVU does not load an upscale model");
+  assert(byType(ravuX2, "ImageScale").every(([, node]) => node._meta.title === "Scale Guide"), "RAVU x2 keeps the doubled frames");
+  assert(byType(ravuX2, "VideoDeflicker")[0]?.[1].inputs.images?.[0] === "3", "RAVU x2 deflickers the doubled frames");
+  const ravuX15 = graph.buildUpscaleGraph({
+    videoName: "clip.mp4",
+    modelName: "",
+    deflicker: true,
+    method: "ravu",
+    width: 240,
+    height: 136,
+  });
+  const ravuScales = byType(ravuX15, "ImageScale");
+  assert(ravuScales.some(([, node]) => node._meta.title === "Scale To Target" && node.inputs.image?.[0] === "3" && node.inputs.width === 240 && node.inputs.height === 136), "RAVU x1.5 scales the doubled frames to the 1.5 size");
+  assert(byType(ravuX15, "VideoDeflicker")[0]?.[1].inputs.images?.[0] === "4", "RAVU x1.5 deflickers the resized frames");
+  const ravuQuiet = graph.buildUpscaleGraph({
+    videoName: "clip.mp4",
+    modelName: "",
+    deflicker: false,
+    method: "ravu",
+  });
+  assert(!Object.values(ravuQuiet).some((node) => node.class_type === "VideoDeflicker" || node.class_type === "OpticalFlowLoader"), "RAVU deflicker off drops those nodes");
+  assert(byType(ravuQuiet, "CreateVideo")[0]?.[1].inputs.images?.[0] === "3", "RAVU deflicker off saves the doubled frames");
+  const ravuQuietSized = graph.buildUpscaleGraph({
+    videoName: "clip.mp4",
+    modelName: "",
+    deflicker: false,
+    method: "ravu",
+    width: 240,
+    height: 136,
+  });
+  assert(byType(ravuQuietSized, "CreateVideo")[0]?.[1].inputs.images?.[0] === "4", "RAVU x1.5 deflicker off saves the resized frames");
+  assert(graph.upscaleNeedsTargetSize("model", 2) && graph.upscaleNeedsTargetSize("ravu", 1.5) && !graph.upscaleNeedsTargetSize("ravu", 2), "RAVU x2 does not resize");
 
   const readyInfo = JSON.parse(fs.readFileSync("fixtures/comfyui/object-info-upscale.json", "utf8")) as Record<string, unknown>;
   const preInfo = JSON.parse(fs.readFileSync("fixtures/comfyui/object-info-upscale-pre-046.json", "utf8")) as Record<string, unknown>;
+  const ravuInfo = JSON.parse(fs.readFileSync("fixtures/comfyui/object-info-upscale-ravu.json", "utf8")) as Record<string, unknown>;
   const ready = graph.checkUpscaleReadiness(readyInfo, { modelName: "RealESRGAN_x4plus.pth", deflicker: true });
   assert(ready.ok && !ready.blocksQueue, `ready fixture should pass: ${graph.formatUpscaleIssues(ready)}`);
   assert(ready.inputNotes.some((note) => note.classType === "CreateVideo" && note.input === "chroma_subsampling" && note.fill === "auto"), "chroma is filled from the default");
@@ -6507,6 +6554,11 @@ async function checkUpscale() {
   assert(!bad.ok && bad.inputBlocks.some((issue) => issue.input === "direction" && /sideways/.test(issue.nextStep)), "a combo value outside the list blocks");
   const unnamed = graph.checkUpscaleReadiness(readyInfo, { modelName: null, deflicker: true });
   assert(!unnamed.ok && /file name/.test(graph.formatUpscaleIssues(unnamed)), "an unnamed upscale model blocks");
+  const ravuReady = graph.checkUpscaleReadiness(ravuInfo, { modelName: null, deflicker: true, method: "ravu", radius: 3 });
+  assert(ravuReady.ok && !ravuReady.blocksQueue, `RAVU fixture should pass without a model file: ${graph.formatUpscaleIssues(ravuReady)}`);
+  const ravuMissing = graph.checkUpscaleReadiness(readyInfo, { modelName: null, deflicker: true, method: "ravu" });
+  assert(!ravuMissing.ok && ravuMissing.missingNodes.some((issue) => issue.classType === "ImageUpscaleRAVU" && /v0\.50\.0/.test(issue.nextStep) && /#18674/.test(issue.nextStep)), ravuMissing.missingNodes.map((issue) => issue.nextStep).join(" "));
+  assert(!ravuMissing.missingModels.some((issue) => issue.classType === "UpscaleModelLoader"), "RAVU does not require an upscale model file");
 
   const project = storage.createProject("Upscale check");
   const stillDir = path.join(dataDir, "uploads", project.id);
@@ -6551,6 +6603,27 @@ async function checkUpscale() {
     res.end("missing");
   });
   storage.saveSettings({ provider: "mock", comfyuiBaseUrl: preServer.url });
+  const badMethod = await route.POST(
+    new NextRequest(`http://127.0.0.1/api/projects/${project.id}/shots/${shot.id}/upscale`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method: "esrgan", model: "RealESRGAN_x4plus.pth" }),
+    }),
+    { params: { id: project.id, shotId: shot.id } }
+  );
+  const badMethodBody = (await badMethod.json()) as { error?: string };
+  assert(badMethod.status === 400 && /method must be/.test(badMethodBody.error || ""), badMethodBody.error || String(badMethod.status));
+  const badRadius = await route.POST(
+    new NextRequest(`http://127.0.0.1/api/projects/${project.id}/shots/${shot.id}/upscale`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ method: "ravu", radius: 5 }),
+    }),
+    { params: { id: project.id, shotId: shot.id } }
+  );
+  const badRadiusBody = (await badRadius.json()) as { error?: string };
+  assert(badRadius.status === 400 && /radius must be/.test(badRadiusBody.error || ""), badRadiusBody.error || String(badRadius.status));
+  assert(storage.listJobs(project.id).length === 1, "a refused method or radius does not create a take");
   const refused = await route.POST(
     new NextRequest(`http://127.0.0.1/api/projects/${project.id}/shots/${shot.id}/upscale`, {
       method: "POST",
@@ -6644,6 +6717,7 @@ async function checkUpscale() {
   const exported = await edit.buildEditExport(project.id);
   const manifest = exported.manifests.find((item) => item.filename.endsWith(".mp4"));
   assert(manifest?.upscale?.model === "RealESRGAN_x4plus.pth" && manifest.upscale.factor === 2 && manifest.upscale.deflicker === true, "the edit manifest records the upscale");
+  assert(manifest.upscale.method === "model" && manifest.upscale.radius == null, "the edit manifest records the model method");
   assert(manifest.upscale.sourceVersion === 1 && manifest.upscale.sourceFilename?.endsWith("_v01.mp4"), manifest.upscale.sourceFilename || "");
   assert(manifest.upscale.strength === 1 && manifest.upscale.direction === "bidirectional" && manifest.upscale.threshold === 0.1, "the manifest records the deflicker settings");
   await standin.close();
@@ -6706,6 +6780,46 @@ async function checkUpscale() {
   });
   assert(offCli.status === 0 && /Result: pass/.test(offCli.stdout), `deflicker off cli\n${offCli.stdout}\n${offCli.stderr}`);
   await oldServer.close();
+  const ravuServer = await listen((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(ravuInfo));
+  });
+  const ravuCli = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(tsxBin, ["scripts/comfy-check.ts", "--url", ravuServer.url, "--workflow", "upscale", "--upscale-method", "ravu"], {
+      cwd: process.cwd(),
+      env: { ...process.env, COMFYUI_BASE_URL: "", COMFYUI_AUTH_HEADER: "" },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+  assert(ravuCli.status === 0 && /Result: pass/.test(ravuCli.stdout), `comfy:check ravu\n${ravuCli.stdout}\n${ravuCli.stderr}`);
+  await ravuServer.close();
+  const noRavuServer = await listen((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(readyInfo));
+  });
+  const noRavuCli = await new Promise<{ status: number | null; stdout: string }>((resolve, reject) => {
+    const child = spawn(tsxBin, ["scripts/comfy-check.ts", "--url", noRavuServer.url, "--workflow", "upscale", "--upscale-method", "ravu"], {
+      cwd: process.cwd(),
+      env: { ...process.env, COMFYUI_BASE_URL: "", COMFYUI_AUTH_HEADER: "" },
+    });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout }));
+  });
+  assert(noRavuCli.status !== 0 && /ImageUpscaleRAVU/.test(noRavuCli.stdout) && /v0\.50\.0/.test(noRavuCli.stdout) && /#18674/.test(noRavuCli.stdout), noRavuCli.stdout);
+  await noRavuServer.close();
   storage.saveSettings({ provider: "mock", comfyuiBaseUrl: "http://127.0.0.1:8188" });
 }
 

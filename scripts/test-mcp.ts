@@ -1122,6 +1122,36 @@ async function testUpscaleClip() {
   assert(body?.factor === "x2" && body?.deflicker === false && body?.jobId === "take-1", JSON.stringify(body));
   assert(mocked.calls.length === 1, `calls ${mocked.calls.length}`);
   assert(!mocked.calls.some((call) => call.path.includes("credits")), "upscale_clip does not call a payment route");
+
+  let ravuBody: Record<string, unknown> | null = null;
+  const ravuMock = mockFetch((call) => {
+    assert(call.method === "POST", call.method);
+    assert(call.path === "/api/projects/proj/shots/shot/upscale", call.path);
+    ravuBody = asRecord(call.json);
+    return jsonResponse({
+      job: {
+        id: "job-ravu",
+        projectId: "proj",
+        shotId: "shot",
+        status: "queued",
+        provider: "mock",
+        modelName: "ComfyUI clip upscale",
+      },
+      note: "This pass does not spend hosted credits. ComfyUI on your machine is not billed here.",
+    });
+  });
+  await withTools(ravuMock.fetch, async (call) => {
+    const result = await call("upscale_clip", {
+      projectId: "proj",
+      shotId: "shot",
+      method: "ravu",
+      radius: 4,
+      factor: "x1.5",
+    });
+    assert(!result.isError, result.text);
+  });
+  assert(ravuBody?.method === "ravu" && ravuBody?.radius === 4 && ravuBody?.factor === "x1.5", JSON.stringify(ravuBody));
+  assert(ravuBody?.model == null, JSON.stringify(ravuBody));
 }
 
 async function main() {

@@ -403,17 +403,30 @@ export const CLIP_CHECK_HONESTY =
 /** Size relative to the source clip. Null keeps the upscale model's own size. */
 export type UpscaleFactor = 1.5 | 2;
 
+/** How the clip frames are enlarged. Omitted on older rows means model. */
+export type UpscaleMethod = "model" | "ravu";
+
+/** ImageUpscaleRAVU radius. Larger values sample more neighbours. */
+export type RavuRadius = 2 | 3 | 4;
+
 /**
  * A ComfyUI post-pass on a finished take.
  * The source take stays on disk. This job is the new take.
  */
 export interface ClipUpscale {
   sourceJobId: string;
-  /** File name ComfyUI lists under models/upscale_models. */
+  /**
+   * File name ComfyUI lists under models/upscale_models.
+   * For RAVU this is the label "RAVU 2x", not a weight file.
+   */
   model: string;
   factor: UpscaleFactor | null;
   /** VideoDeflicker. On unless the caller turned it off. */
   deflicker: boolean;
+  /** Omitted on older rows. Readers treat that as model. */
+  method?: UpscaleMethod;
+  /** Set when method is ravu. Default 3. */
+  radius?: RavuRadius;
 }
 
 export interface Job {

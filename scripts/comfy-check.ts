@@ -12,7 +12,14 @@ import { MAX_LORAS, parseLoraList } from "../src/lib/loras";
 import { COMFY_WORKFLOW_ORDER } from "../src/lib/provider-info";
 import { checkComfyServer } from "../src/lib/providers/comfyui";
 import { ComfyGraphId, LoraRef } from "../src/lib/types";
-import { UPSCALE_GRAPH_FILE, UPSCALE_GRAPH_TITLE, checkUpscaleReadiness } from "../src/lib/upscale-graph";
+import {
+  UPSCALE_GRAPH_FILE,
+  UPSCALE_GRAPH_TITLE,
+  checkUpscaleReadiness,
+  parseUpscaleMethod,
+  parseUpscaleRadius,
+} from "../src/lib/upscale-graph";
+import type { RavuRadius, UpscaleMethod } from "../src/lib/types";
 
 function fail(message: string): never {
   console.error(message);
@@ -20,7 +27,7 @@ function fail(message: string): never {
 }
 
 const USAGE =
-  "Usage: npm run comfy:check -- --url http://127.0.0.1:8188 [--workflow wan22-14b-flf2v|upscale] [--lora file.safetensors] [--sparse spark] [--step-cache off|forecast] [--upscale-model file.safetensors] [--deflicker-off]";
+  "Usage: npm run comfy:check -- --url http://127.0.0.1:8188 [--workflow wan22-14b-flf2v|upscale] [--lora file.safetensors] [--sparse spark] [--step-cache off|forecast] [--upscale-model file.safetensors] [--upscale-method model|ravu] [--ravu-radius 2|3|4] [--deflicker-off]";
 
 function parseArgs(argv: string[]): {
   url: string;
@@ -30,12 +37,16 @@ function parseArgs(argv: string[]): {
   forecast: boolean;
   upscale: boolean;
   upscaleModel: string | null;
+  upscaleMethod: UpscaleMethod;
+  ravuRadius: RavuRadius;
   deflicker: boolean;
 } {
   let url = "";
   let workflow: ComfyGraphId | null = null;
   let upscale = false;
   let upscaleModel: string | null = null;
+  let upscaleMethod: UpscaleMethod = "model";
+  let ravuRadius: RavuRadius = 3;
   let deflicker = true;
   const loraNames: string[] = [];
   let spark = false;
@@ -71,6 +82,24 @@ function parseArgs(argv: string[]): {
       const value = argv[index + 1];
       if (!value || value.startsWith("--")) fail("--upscale-model needs the file name ComfyUI lists.");
       upscaleModel = value;
+      index += 1;
+      continue;
+    }
+    if (arg === "--upscale-method") {
+      const value = argv[index + 1];
+      if (!value || value.startsWith("--")) fail("--upscale-method needs model or ravu.");
+      const parsed = parseUpscaleMethod(value);
+      if (!parsed.ok) fail("--upscale-method needs model or ravu.");
+      upscaleMethod = parsed.method;
+      index += 1;
+      continue;
+    }
+    if (arg === "--ravu-radius") {
+      const value = argv[index + 1];
+      if (!value || value.startsWith("--")) fail("--ravu-radius needs 2, 3, or 4.");
+      const parsed = parseUpscaleRadius(value);
+      if (!parsed.ok) fail("--ravu-radius needs 2, 3, or 4.");
+      ravuRadius = parsed.radius;
       index += 1;
       continue;
     }
@@ -121,6 +150,8 @@ function parseArgs(argv: string[]): {
   }
   if (upscale && workflow) fail("--workflow upscale checks the upscale graph. Do not combine it with another workflow.");
   if (!upscale && upscaleModel) fail("--upscale-model is only used with --workflow upscale.");
+  if (!upscale && upscaleMethod !== "model") fail("--upscale-method is only used with --workflow upscale.");
+  if (!upscale && ravuRadius !== 3) fail("--ravu-radius is only used with --workflow upscale.");
   if (!upscale && !deflicker) fail("--deflicker-off is only used with --workflow upscale.");
   return {
     url,
@@ -130,6 +161,8 @@ function parseArgs(argv: string[]): {
     forecast,
     upscale,
     upscaleModel,
+    upscaleMethod,
+    ravuRadius,
     deflicker,
   };
 }
@@ -171,8 +204,10 @@ async function main() {
       process.exit(1);
     }
     const readiness = checkUpscaleReadiness(report.objectInfo, {
-      modelName: args.upscaleModel,
+      modelName: args.upscaleMethod === "ravu" ? null : args.upscaleModel,
       deflicker: args.deflicker,
+      method: args.upscaleMethod,
+      radius: args.ravuRadius,
     });
     console.log(formatUpscaleTable(report.url, readiness));
     if (readiness.blocksQueue) process.exit(1);

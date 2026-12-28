@@ -1444,15 +1444,27 @@ export function createStarDustMcpServer(client: StarDustClient): McpServer {
     {
       title: "Upscale clip",
       description:
-        "Upscale a finished take with POST /api/projects/{projectId}/shots/{shotId}/upscale. ComfyUI loads the clip, upscales the frames with the named model, and can resize to x1.5 or x2. Deflicker is on unless you set it false. The original take stays. The upscaled file is a new take. The same clip checks run on it. This does not spend hosted credits and does not call Stripe or PayPal. It sharpens and enlarges. It does not fix a face, a character, or motion. model is the file name ComfyUI lists under models/upscale_models. Omit factor to keep the model's own size. jobId upscales that take. Omit jobId to upscale the take the stitch would use.",
+        "Upscale a finished take with POST /api/projects/{projectId}/shots/{shotId}/upscale. ComfyUI loads the clip, upscales the frames with the named model or with built-in RAVU 2x, and can resize to x1.5 or x2. Deflicker is on unless you set it false. The original take stays. The upscaled file is a new take. The same clip checks run on it. This does not spend hosted credits and does not call Stripe or PayPal. It sharpens and enlarges. It does not fix a face, a character, or motion. method defaults to model. model is the file name ComfyUI lists under models/upscale_models, and is required unless method is ravu. RAVU needs ComfyUI newer than v0.50.0 and does not use a weight file. radius is 2, 3, or 4 for RAVU and defaults to 3. Omit factor to keep the model's own size, or RAVU's 2x output. jobId upscales that take. Omit jobId to upscale the take the stitch would use.",
       inputSchema: {
         projectId: z.string().describe("Project id."),
         shotId: z.string().describe("Shot id."),
-        model: z.string().describe("Upscale model file name ComfyUI lists, such as a .safetensors or .pth in models/upscale_models."),
+        method: z
+          .enum(["model", "ravu"])
+          .optional()
+          .describe("model uses a weight file. ravu uses ComfyUI's built-in RAVU 2x node. Defaults to model."),
+        model: z
+          .string()
+          .optional()
+          .describe("Upscale model file name ComfyUI lists, such as a .safetensors or .pth in models/upscale_models. Required unless method is ravu."),
+        radius: z
+          .number()
+          .int()
+          .optional()
+          .describe("RAVU radius, 2 to 4. Defaults to 3. Ignored for the model path."),
         factor: z
           .enum(["1.5", "2", "x1.5", "x2"])
           .optional()
-          .describe("Resize relative to the source clip. Omit to keep the upscale model's own size."),
+          .describe("Resize relative to the source clip. Omit to keep the upscale model's own size, or RAVU 2x."),
         deflicker: z
           .boolean()
           .optional()
@@ -1472,7 +1484,9 @@ async function upscaleClip(
   args: {
     projectId: string;
     shotId: string;
-    model: string;
+    method?: "model" | "ravu";
+    model?: string;
+    radius?: number;
     factor?: "1.5" | "2" | "x1.5" | "x2";
     deflicker?: boolean;
     jobId?: string;
@@ -1480,14 +1494,17 @@ async function upscaleClip(
 ): Promise<CallToolResult> {
   const projectId = args.projectId.trim();
   const shotId = args.shotId.trim();
-  const model = args.model.trim();
+  const method = args.method === "ravu" ? "ravu" : "model";
+  const model = args.model?.trim() || "";
   if (!projectId) return failResult("projectId is required.");
   if (!shotId) return failResult("shotId is required.");
-  if (!model) return failResult("model is required.");
+  if (method !== "ravu" && !model) return failResult("model is required.");
   const result = await client.postJson(
     `/api/projects/${encodeURIComponent(projectId)}/shots/${encodeURIComponent(shotId)}/upscale`,
     {
-      model,
+      method,
+      ...(method === "ravu" ? {} : { model }),
+      ...(typeof args.radius === "number" ? { radius: args.radius } : {}),
       ...(args.factor ? { factor: args.factor } : {}),
       ...(typeof args.deflicker === "boolean" ? { deflicker: args.deflicker } : {}),
       ...(args.jobId?.trim() ? { jobId: args.jobId.trim() } : {}),
